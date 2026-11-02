@@ -19,6 +19,8 @@
 - [ ] **SFT 关闭随机裁剪**：评测默认用 RLinf 处理器（不裁剪），所以 E0（DDVLA `finetune.py`）与 E-1（OFT 配方）的 SFT 都要加 `--image_aug False`，否则训练时看 90% 裁剪、评测时看全视野。若改回带裁剪增强的 SFT，评测就切到 `image_preprocess=ddvla`，E-1 也要用同一变换。
 - [ ] **验证预处理方案 A**：E0 权重出来后，在 Spatial 上分别用 `image_preprocess=rlinf` 和 `=ddvla` 各评测一次。RLinf 没有 OpenVLA 系自己的 SFT 流程，它发布的 OFT 权重也是用 OFT 系 RLDS 管线训练的，所以 A 方案（SFT 关裁剪 + RLinf 处理器）只剩 JPEG/lanczos 与 bicubic 的差别；若两者成功率差得明显，改用 B（DDVLA 原配方：SFT 开裁剪 + `image_preprocess=ddvla`）。
 
+- [ ] **actor micro batch 必须等于 rollout 每次前向的 batch**（2026-11-02 定位）：P3 第 2 步起 `approx_kl≈0.22`、clip 约 37%。逐参数比对确认同步后权重逐位相等；单进程实验表明 LoRA B≠0 后 bf16 结果随 GEMM 的 batch 大小变化（逐条算 vs 整批算，每 token |Δlogp| 0.11），B=0 时与 batch 无关，所以第 1 步看不出。把 `actor.micro_batch_size` 设成 `total_num_envs / rollout worker 数` 后 approx_kl 精确为 0（train 模式、autocast、gradient checkpointing、打乱顺序都不影响）。关闭 bf16 低精度归约、LoRA 改 fp32 都无效。正式配置（64 env、4/8 卡）要按同样规则设 micro batch，并在启动时校验；若显存不允许，退路是 `recompute_logprobs`（需为 ddvla 接上，多一次前向）。
+
 ## 以后再考虑
 
 - [ ] **EGL 渲染间歇性 abort**（2026-11-02，8×H200 notebook）：RLinf OFT GRPO 冒烟中，env 子进程在 `robosuite read_pixels → mujoco.mjr_readPixels` 处 `Fatal Python error: Aborted`，rollout 跑数分钟到十几分钟后出现，GPU 0、5 都发生过。NVIDIA EGL 库、vendor json、`NVIDIA_DRIVER_CAPABILITIES=all`、RLinf 的 EGL 设备映射均正常；与 RLinf issue #432 同类，此前项目也只能用 CPU 渲染。当前冒烟与评测默认 OSMesa；若要恢复 EGL，先用独立脚本在单卡上多进程长时间渲染找出触发条件（并发数、是否与 CUDA 计算同卡）。

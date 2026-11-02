@@ -116,7 +116,10 @@ actor:
   group_name: "ActorGroup"
   training_backend: "fsdp"
   # 16 envs x 256 steps / 8-step chunks = 512 decisions per rollout = one optimizer step.
-  micro_batch_size: 8
+  # Must equal the rollout forward batch (total_num_envs / rollout workers = 16 / 4): bf16 results
+  # depend on the GEMM batch size once LoRA B != 0, so any other value makes the old logprobs differ
+  # from the actor's (approx_kl 0.22 at micro_batch_size 8; exactly 0 at 4). See backlog.
+  micro_batch_size: 4
   global_batch_size: 512
   seed: 1234
   enable_offload: True
