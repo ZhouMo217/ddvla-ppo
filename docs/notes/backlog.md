@@ -21,6 +21,8 @@
 
 - [ ] **actor micro batch 必须等于 rollout 每次前向的 batch**（2026-11-02 定位）：P3 第 2 步起 `approx_kl≈0.22`、clip 约 37%。逐参数比对确认同步后权重逐位相等；单进程实验表明 LoRA B≠0 后 bf16 结果随 GEMM 的 batch 大小变化（逐条算 vs 整批算，每 token |Δlogp| 0.11），B=0 时与 batch 无关，所以第 1 步看不出。把 `actor.micro_batch_size` 设成 `total_num_envs / rollout worker 数` 后 approx_kl 精确为 0（train 模式、autocast、gradient checkpointing、打乱顺序都不影响）。关闭 bf16 低精度归约、LoRA 改 fp32 都无效。正式配置（64 env、4/8 卡）要按同样规则设 micro batch，并在启动时校验；若显存不允许，退路是 `recompute_logprobs`（需为 ddvla 接上，多一次前向）。
 
+- [ ] **E-1/E0 评测脚本**：E0 用 RLinf `ddvla` 策略、E-1 用 RLinf `openvla_oft`（动作位置嵌入置零，与 SFT 一致），LIBERO 标准协议（每 suite 10 任务 × 50 初始状态），按 suite 选 `unnorm_key`；先确认两种 SFT checkpoint（合并后的 LoRA + proprio 投影器）能被 RLinf 正确加载。
+
 ## 以后再考虑
 
 - [ ] **EGL 渲染间歇性 abort**（2026-11-02，8×H200 notebook）：RLinf OFT GRPO 冒烟中，env 子进程在 `robosuite read_pixels → mujoco.mjr_readPixels` 处 `Fatal Python error: Aborted`，rollout 跑数分钟到十几分钟后出现，GPU 0、5 都发生过。NVIDIA EGL 库、vendor json、`NVIDIA_DRIVER_CAPABILITIES=all`、RLinf 的 EGL 设备映射均正常；与 RLinf issue #432 同类，此前项目也只能用 CPU 渲染。当前冒烟与评测默认 OSMesa；若要恢复 EGL，先用独立脚本在单卡上多进程长时间渲染找出触发条件（并发数、是否与 CUDA 计算同卡）。
@@ -28,6 +30,8 @@
 - [ ] **mujoco 版本**：环境 A 为 3.3.2，B/C 为 3.3.7，DDVLA Spatial 官方评测用 3.3.6。A/B 对拍时固定或记录。
 
 ## 已完成
+
+- 2026-11-02 E-1/E0 SFT 脚本 `scripts/sft/sft_libero4.sh <ddvla|oft_discrete>`（环境 A，四 suite 联合 `libero_4_task_suites_no_noops`，总 batch 64、默认 5 万步、每 5000 步存、LR 5e-4、`--image_aug False`，阶梯衰减默认在 2/3 处；`LR_SCHEDULE=cosine` 开余弦，默认关）。入口 `scripts/sft/finetune_entry.py` 不改 DDVLA 代码：替换调度器、wandb→SwanLab，并在加载时补一行 `model_config`（DDVLA bug：关掉 `use_discrete_diffusion` 时该变量未定义，E-1 分支无法加载）。脚本为每次运行建独立底座目录（`finetune.py` 会改写 `--vla_path` 下的 config 与模型代码）并预热动态模块缓存（否则多 rank 同时写缓存会读到半截文件）。冒烟（GPU 4–7，40 步，两分支都过，checkpoint 15G/个）：约 1.17 s/步，5 万步约 16–17 小时/分支（4 卡）；每卡 16 时 nvidia-smi 显示 126–133 GB / 141 GB，余量小，8 卡（每卡 8）更稳。
 
 - 2026-11-02 `src/ddvla_ppo/decoding.py`：batch 版解码（置信度 Gumbel-TopK + cosine，无 remask，采样范围开关）+ teacher-forced 重算。CPU 单测 40 项（`tests/test_decoding.py`）；GPU 上在真实 DDVLA 结构（openvla-7b 底座 + `<mask>` + 随机 proprio 投影器，未训练）检查通过（`scripts/smoke/ddvla_decode_check.py`）：fp32、K=12、全词表下与 DDVLA `predict_action` 内的原 `decode` 逐 token 一致（3 个种子）；K=2、仅动作 bin 下 rollout 与重算 log-prob 在 fp32 和 bf16 都逐位相等；batch=1 单次去噪前向 bf16 约 26 ms（H200）。
 - 2026-11-02 环境 A 依赖：Python 3.10 下 `tensorflow-metadata<=1.16` 要求 protobuf<4.21，wandb≥0.19 不支持 protobuf 3，固定 `wandb<0.19`（现为 0.18.7）。
