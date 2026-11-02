@@ -1,0 +1,168 @@
+# P3 pilot：DDVLA 路径 PPO 在 LIBERO-Spatial 任务 0、1 上的短程闭环（方案 §10 P3）。
+# 只验证 rollout → GAE → 更新 → 权重同步 → 保存/恢复能跑通；权重未经 SFT 时奖励基本为 0，不看效果。
+#
+# 起点：环境与 rollout 取自 RLinf libero_spatial_grpo_openvlaoft.yaml，算法取自 maniskill_ppo_openvlaoft.yaml，
+# 超参数按方案 §12（对齐 dVLA-RL 附录 C）缩小到 pilot 规模。
+defaults:
+  - env/libero_spatial@env.train
+  - env/libero_spatial@env.eval
+  - model/openvla_oft@actor.model
+  - hybrid_engines/fsdp@actor.fsdp_config
+  - weight_syncer/patch_syncer@weight_syncer
+  - override hydra/job_logging: stdout
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  searchpath:
+    - file://${oc.env:EMBODIED_PATH}/config/
+
+cluster:
+  num_nodes: 1
+  component_placement:
+    actor,env,rollout: all
+
+runner:
+  task_type: embodied
+  logger:
+    log_path: "../results"
+    project_name: ddvla-ppo
+    experiment_name: "libero_spatial_ppo_ddvla_pilot"
+    logger_backends: ["tensorboard", "swanlab"]
+  max_epochs: 3
+  max_steps: -1
+  only_eval: False
+  val_check_interval: -1
+  save_interval: 2
+  resume_dir: null
+  ckpt_path: null
+
+algorithm:
+  normalize_advantages: True
+  kl_penalty: kl
+  group_size: 1
+  # One decision = one 8-step chunk: rewards are summed within the chunk and discounted per chunk, and
+  # the 56 per-token log-probs are summed into one path log-prob before the ratio (方案 §5.3, §5.5).
+  reward_type: chunk_level
+  logprob_type: chunk_level
+  entropy_type: chunk_level
+  adv_type: gae
+  loss_type: actor_critic
+  loss_agg_func: "token-mean"
+  # No bootstrap at true termination (success); bootstrap only on truncation.
+  bootstrap_type: standard
+  kl_beta: 0.0
+  entropy_bonus: 0
+  clip_ratio_high: 0.2
+  clip_ratio_low: 0.2
+  clip_ratio_c: 3.0
+  value_clip: 0.2
+  huber_delta: 10.0
+  gamma: 0.99
+  gae_lambda: 0.95
+
+env:
+  group_name: "EnvGroup"
+  train:
+    total_num_envs: 16
+    rollout_epoch: 1
+    group_size: ${algorithm.group_size}
+    task_id_filter: [0, 1]
+    # dVLA-RL Spatial limit; a multiple of the 8-step chunk.
+    max_episode_steps: 256
+    max_steps_per_rollout_epoch: 256
+    auto_reset: False
+    ignore_terminations: False
+    use_rel_reward: True
+    reward_coef: 1.0
+    skip_intermediate_renders: True
+    video_cfg:
+      save_video: False
+  eval:
+    total_num_envs: 8
+    task_id_filter: [0, 1]
+    max_episode_steps: 256
+    max_steps_per_rollout_epoch: 256
+    auto_reset: False
+    ignore_terminations: False
+    is_eval: True
+    skip_intermediate_renders: True
+    video_cfg:
+      save_video: False
+
+rollout:
+  sampling_params:
+    do_sample: True
+    temperature_train: 1.0
+    temperature_eval: 1.0
+    top_k: -1
+    top_p: 1.0
+    repetition_penalty: 1.0
+    max_new_tokens: 56
+  group_name: "RolloutGroup"
+  generation_backend: "huggingface"
+  enable_offload: True
+  pipeline_stage_num: 1
+  model:
+    model_path: ${actor.model.model_path}
+    precision: ${actor.model.precision}
+
+actor:
+  group_name: "ActorGroup"
+  training_backend: "fsdp"
+  # 16 envs x 256 steps / 8-step chunks = 512 decisions per rollout = one optimizer step.
+  micro_batch_size: 8
+  global_batch_size: 512
+  seed: 1234
+  enable_offload: True
+
+  model:
+    model_type: "ddvla"
+    # Untrained pilot weights: openvla-7b + Spatial dataset statistics + a fixed random proprio projector
+    # (runs/ab_parity/model, built by scripts/smoke/ab_parity_compare.py). Replace with the E0 SFT checkpoint.
+    model_path: "/mnt/workspace/data/jiangxu/ddvla-ppo/runs/ab_parity/model"
+    precision: "bf16"
+    mask_token_id: 32001
+    unnorm_key: libero_spatial_no_noops
+    num_images_in_input: 2
+    use_proprio: True
+    max_prompt_length: 128
+    center_crop: True
+    num_denoise_steps: 2
+    action_vocab_only: True
+    image_preprocess: rlinf
+    add_value_head: True
+    value_type: chunk_level
+    is_lora: True
+    lora_rank: 32
+    lora_path: null
+
+  optim:
+    lr: 3.0e-5
+    value_lr: 2.0e-3
+    adam_beta1: 0.9
+    adam_beta2: 0.95
+    adam_eps: 1.0e-08
+    weight_decay: 0.01
+    clip_grad: 1.0
+    # dVLA-RL warms the critic for 50 steps; the pilot updates the actor from step 1 to exercise it.
+    critic_warmup_steps: 0
+
+  fsdp_config:
+    strategy: "fsdp"
+    gradient_checkpointing: True
+    mixed_precision:
+      param_dtype: ${actor.model.precision}
+      reduce_dtype: ${actor.model.precision}
+      buffer_dtype: ${actor.model.precision}
+    # RLinf adds these only for its built-in OpenVLA types.
+    wrap_policy:
+      transformer_layer_cls_to_wrap: ["LlamaDecoderLayer"]
+      module_classes_to_wrap: ["VisionTransformer", "PrismaticProjector", "ProprioProjector"]
+
+reward:
+  use_reward_model: False
+
+critic:
+  use_critic_model: False

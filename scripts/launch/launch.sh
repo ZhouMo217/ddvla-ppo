@@ -1,0 +1,45 @@
+#!/bin/bash
+# 一键启动 RLinf 训练（环境 B）。云平台任务与本机用同一个入口。
+#
+# 用法：bash scripts/launch/launch.sh <config 名，不带 .yaml> [hydra 覆盖参数...]
+#   例：CUDA_VISIBLE_DEVICES=4,5,6,7 bash scripts/launch/launch.sh libero_spatial_ppo_ddvla_pilot
+#
+# 前提：共享盘挂在 /mnt/workspace/data/jiangxu；镜像已装 LIBERO 渲染所需系统库（或先跑 scripts/setup/install_sys_deps.sh）。
+# 每次运行写到 runs/<config>-<时间>/：run.log、配置快照、git 版本。
+set -e
+ROOT=/mnt/workspace/data/jiangxu/ddvla-ppo
+CONFIG=${1:?usage: launch.sh <config> [overrides...]}
+shift
+source $ROOT/scripts/net_env.sh
+source $ROOT/RLinf/.venv/bin/activate
+
+nvidia-smi --query-gpu=index,name,memory.used,driver_version --format=csv,noheader
+DRIVER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1 | cut -d. -f1)
+[ "$DRIVER" -ge 570 ] || { echo "expected NVIDIA driver >= 570, found $DRIVER" >&2; exit 1; }
+
+RUN_DIR=$ROOT/runs/$CONFIG-$(date +%Y%m%d-%H%M%S)
+mkdir -p $RUN_DIR
+{
+    echo "ddvla-ppo $(git -C $ROOT rev-parse HEAD)$(git -C $ROOT diff --quiet || echo ' (dirty)')"
+    echo "RLinf     $(git -C $ROOT/RLinf rev-parse HEAD)"
+    echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-all}"
+    echo "overrides: $*"
+} > $RUN_DIR/versions.txt
+cp $ROOT/configs/$CONFIG.yaml $RUN_DIR/
+
+export EMBODIED_PATH=$ROOT/RLinf/examples/embodiment
+export PYTHONPATH=$ROOT/src:$ROOT/RLinf:$PYTHONPATH
+export RLINF_EXT_MODULE=ddvla_ppo.rlinf_ext
+export ROBOT_PLATFORM=LIBERO LIBERO_TYPE=standard
+# EGL aborts in mjr_readPixels on these hosts (docs/notes/backlog.md); render on CPU.
+export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa LIBGL_ALWAYS_SOFTWARE=1
+export LP_NUM_THREADS=${LP_NUM_THREADS:-1} OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} MKL_NUM_THREADS=${MKL_NUM_THREADS:-1}
+# Models and LIBERO assets are on the shared disk; do not touch the network at run time.
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+export PYTHONFAULTHANDLER=1
+
+cd $ROOT/RLinf
+python -m ddvla_ppo.train_embodied \
+    --config-path $ROOT/configs --config-name $CONFIG \
+    runner.logger.log_path=$RUN_DIR "$@" 2>&1 | tee $RUN_DIR/run.log
+exit ${PIPESTATUS[0]}
