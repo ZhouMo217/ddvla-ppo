@@ -37,7 +37,8 @@ runner:
   max_steps: -1
   only_eval: False
   val_check_interval: -1
-  save_interval: 2
+  # Resume was verified on 2026-11-02 (global_step_3 -> 4); pilot runs no longer save checkpoints.
+  save_interval: -1
   resume_dir: null
   ckpt_path: null
 
