@@ -5,7 +5,9 @@ padded prompt) and action unnormalization; DDVLA shares OpenVLA-OFT's architectu
 how the 56 action tokens are generated. Compared with the OFT policy this class:
 
 - feeds ``<mask>`` / already-fixed token embeddings at action positions instead of zeros, and keeps
-  the trailing STOP token in the sequence, both as DDVLA does at SFT and inference time;
+  the trailing STOP token in the sequence, both as DDVLA does at SFT and inference time
+  (``action_input=zeros`` instead zeroes the still-masked positions as OpenVLA-OFT's discrete-token SFT
+  does; with ``num_denoise_steps=1`` and greedy decoding this evaluates the E-1 checkpoint);
 - appends DDVLA's projected proprio token after the vision patches;
 - optionally preprocesses camera images as DDVLA's evaluation does (``image_preprocess=ddvla``);
   the default keeps RLinf's processor, which assumes SFT without random-crop augmentation;
@@ -86,6 +88,7 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         use_proprio: bool = True,
         proprio_dim: int = 8,
         image_preprocess: str = "rlinf",
+        action_input: str = "mask",
     ) -> None:
         super().__init__(config, action_dim, num_action_chunks, add_value_head, max_prompt_length)
         self.proprio_projector = ProprioProjector(llm_dim=self.llm_dim, proprio_dim=proprio_dim) if use_proprio else None
@@ -96,6 +99,8 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
             f"expected image_preprocess 'ddvla' or 'rlinf', found {image_preprocess!r}"
         )
         self._image_preprocess = image_preprocess
+        assert action_input in ("mask", "zeros"), f"expected action_input 'mask' or 'zeros', found {action_input!r}"
+        self._action_input = action_input
         self.decode_cfg: Optional[DecodeConfig] = None
 
     def setup_config_and_processor(self, model_config, input_processor):
@@ -212,9 +217,12 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         start = ctx.action_start - 1
 
         def logits_fn(action_tokens: torch.Tensor):
-            embeddings = torch.cat(
-                [ctx.prefix_embeddings, self.get_input_embeddings()(action_tokens), ctx.stop_embeddings], dim=1
-            )
+            action_embeddings = self.get_input_embeddings()(action_tokens)
+            if self._action_input == "zeros":
+                # OpenVLA-OFT discrete SFT zeroes the action-token inputs (the STOP token is kept).
+                known = (action_tokens != self.config.mask_token_id).unsqueeze(-1)
+                action_embeddings = action_embeddings * known.to(action_embeddings.dtype)
+            embeddings = torch.cat([ctx.prefix_embeddings, action_embeddings, ctx.stop_embeddings], dim=1)
             out = self.language_model(
                 input_ids=None,
                 attention_mask=ctx.attention_mask,
@@ -255,11 +263,11 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         top_p: float = 1.0,
         **kwargs,
     ) -> tuple[torch.Tensor, dict[str, Any]]:
-        assert do_sample, "DDVLA decoding always samples; set rollout.sampling_params.do_sample=True"
         assert top_k <= 0 and top_p >= 1.0, f"top-k/top-p truncation is not supported, found top_k={top_k}, top_p={top_p}"
         inputs = self._prepare_inputs(env_obs)
         ctx = self._encode_context(**inputs)
-        cfg = dataclasses.replace(self.decode_cfg, temperature=float(temperature))
+        # do_sample=False (RLinf eval with sampling off) decodes greedily; training rollouts must sample.
+        cfg = dataclasses.replace(self.decode_cfg, temperature=float(temperature), greedy=not do_sample)
         batch = inputs["input_ids"].shape[0]
         out = decode(self._logits_fn(ctx), batch, self.action_length, cfg, device=inputs["input_ids"].device)
 
@@ -361,6 +369,7 @@ def build_ddvla(cfg: DictConfig, torch_dtype=torch.bfloat16) -> DDVLAForRLAction
         use_proprio=cfg.get("use_proprio", True),
         proprio_dim=cfg.get("proprio_dim", 8),
         image_preprocess=cfg.get("image_preprocess", "rlinf"),
+        action_input=cfg.get("action_input", "mask"),
     )
     attn = model.language_model.config._attn_implementation
     assert attn == "sdpa", f"expected sdpa attention for bidirectional decoding, found {attn!r}"

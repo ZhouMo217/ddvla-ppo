@@ -15,6 +15,7 @@ from torch import nn
 
 from ddvla_ppo.decoding import (
     DecodeConfig,
+    _scaled_logits,
     decode,
     num_masked_after_step,
     recompute_logprobs,
@@ -194,3 +195,27 @@ def test_recompute_entropy(action_vocab_only):
     support = cfg.n_action_bins if action_vocab_only else cfg.vocab_size
     assert torch.all(torch.isfinite(entropy)) and torch.all(entropy >= 0)
     assert torch.all(entropy <= torch.log(torch.tensor(float(support))) + 1e-4)
+
+
+@pytest.mark.parametrize("action_vocab_only", [True, False])
+def test_greedy_one_step_is_parallel_argmax(action_vocab_only):
+    """K=1 greedy (E-1 evaluation): every position takes its argmax in one pass, independent of the RNG."""
+    cfg = DecodeConfig(num_steps=1, action_vocab_only=action_vocab_only, greedy=True)
+    model = ToyBidirectional(batch_size=4)
+    outs = [decode(model.logits_fn, 4, L, cfg, generator=torch.Generator().manual_seed(s)) for s in (0, 1)]
+    assert torch.equal(outs[0].tokens, outs[1].tokens)
+    assert torch.all(outs[0].fixed_step == 0)
+    with torch.no_grad():
+        logits, _ = model.logits_fn(torch.full((4, L), cfg.mask_token_id))
+        expected = _scaled_logits(logits, cfg).argmax(dim=-1)
+    assert torch.equal(outs[0].tokens, expected)
+
+
+@pytest.mark.parametrize("num_steps", [1, 2])
+def test_greedy_recompute_matches_rollout(num_steps):
+    cfg = DecodeConfig(num_steps=num_steps, greedy=True)
+    model = ToyBidirectional(batch_size=4)
+    out = decode(model.logits_fn, 4, L, cfg, generator=torch.Generator().manual_seed(5))
+    with torch.no_grad():
+        recomputed, _, _ = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg)
+    assert torch.equal(recomputed, out.logprobs)

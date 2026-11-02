@@ -43,6 +43,10 @@ class DecodeConfig:
     temperature: float = 1.0
     #: Scale of the Gumbel noise on position confidence, annealed by ``1 - (step + 1) / num_steps``.
     choice_temperature: float = 1.0
+    #: If True, take the argmax token at every position instead of sampling (evaluation only; the
+    #: position choice keeps its Gumbel noise). With ``num_steps=1`` this is OpenVLA-OFT's discrete-token
+    #: decoding: one parallel pass, argmax per position.
+    greedy: bool = False
 
 
 @dataclass
@@ -124,9 +128,12 @@ def decode(
             first_aux = aux
         scaled = _scaled_logits(logits, cfg)
         probs = F.softmax(scaled, dim=-1)
-        sampled = torch.multinomial(
-            probs.reshape(-1, probs.shape[-1]), 1, generator=generator
-        ).view(batch_size, length)
+        if cfg.greedy:
+            sampled = scaled.argmax(dim=-1)
+        else:
+            sampled = torch.multinomial(
+                probs.reshape(-1, probs.shape[-1]), 1, generator=generator
+            ).view(batch_size, length)
 
         unknown = fixed_step < 0
         sampled = torch.where(unknown, sampled, cur)
