@@ -11,3 +11,10 @@ def register() -> None:
     from ddvla_ppo.policy import build_ddvla
 
     register_model("ddvla", build_ddvla, category="embodied")
+
+    import os
+
+    if os.environ.get("DDVLA_SYNC_DUMP_DIR"):
+        from ddvla_ppo.sync_dump import install
+
+        install()
