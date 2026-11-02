@@ -17,6 +17,7 @@
 - [x] **环境 B 换装 DDVLA 包**：不需要。环境 B 的 `prismatic`（moojink openvla-oft）与 DDVLA 在视觉骨干、proprio 投影、多模态拼接上代码相同，只差 mask 相关的配置字段；`ddvla` 策略继承 RLinf 的 OFT 类，mask_token_id 从 checkpoint 的 config.json 或 `model.mask_token_id` 读取。
 
 - [ ] **SFT 关闭随机裁剪**：评测默认用 RLinf 处理器（不裁剪），所以 E0（DDVLA `finetune.py`）与 E-1（OFT 配方）的 SFT 都要加 `--image_aug False`，否则训练时看 90% 裁剪、评测时看全视野。若改回带裁剪增强的 SFT，评测就切到 `image_preprocess=ddvla`，E-1 也要用同一变换。
+- [ ] **验证预处理方案 A**：E0 权重出来后，在 Spatial 上分别用 `image_preprocess=rlinf` 和 `=ddvla` 各评测一次。RLinf 没有 OpenVLA 系自己的 SFT 流程，它发布的 OFT 权重也是用 OFT 系 RLDS 管线训练的，所以 A 方案（SFT 关裁剪 + RLinf 处理器）只剩 JPEG/lanczos 与 bicubic 的差别；若两者成功率差得明显，改用 B（DDVLA 原配方：SFT 开裁剪 + `image_preprocess=ddvla`）。
 
 ## 以后再考虑
 
