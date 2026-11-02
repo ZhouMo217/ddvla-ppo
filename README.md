@@ -16,6 +16,7 @@ ddvla-ppo/                      # 本仓库（git）
 │   ├── net_env.sh              # 代理、PyPI 镜像、uv/HF 缓存路径；所有脚本先 source 它
 │   ├── setup/                  # 环境安装、系统库、模型与数据下载
 │   ├── smoke/                  # 冒烟测试
+│   ├── bench/                  # 性能基准（CPU 渲染吞吐）
 │   └── launch/                 # 训练/评测一键入口
 │
 │   以下不进本仓库 git（见 .gitignore）：
