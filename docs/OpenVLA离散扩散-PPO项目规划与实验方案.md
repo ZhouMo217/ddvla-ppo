@@ -63,7 +63,7 @@ dVLA-RL 的论文骨干是 MM-ACT；本项目采用 OpenVLA 系 DDVLA，因此�
 |---|---|---|
 | 视觉语言底座 | OpenVLA 7B 系，具体 revision 随 checkpoint 固定 | 不从零预训练 |
 | 动作生成 | DDVLA 多步 masked decoding | 不能用普通自回归 OpenVLA 冒充离散扩散策略 |
-| 训练参数 | LoRA rank 32 + 新增 value head | rank 32 参考 DDVLA；优化器状态和可训练参数需记录 |
+| 训练参数 | SFT：LoRA rank 32（all-linear）；RL：在 SFT 的 LoRA 上继续训练 + 新增 value head | 2026-11-02 定。SFT 沿用 DDVLA/OFT 官方配方（DDVLA `finetune.py` 只支持 LoRA）；E-1 与 E0、E1 与 E2 各自同一训练方式。RLinf 默认 `is_lora: False`（全量），配置时须显式开 LoRA。LoRA 不训练 embedding，`<mask>` 嵌入保持初始值；优化器状态和可训练参数需记录 |
 | 观测 | 沿用选定 DDVLA checkpoint 的视角、本体状态和预处理 | 不为了接框架而静默删掉输入模态 |
 | chunk 长度 | 沿用 SFT checkpoint，预期以官方 8 步配方为起点 | 加载后核对实际值；不能只看文件名猜 |
 | 生成步数 | $K=2$，对齐 dVLA-RL 的 LIBERO 设置（其附录 C） | DDVLA 原生为 12；SFT 时 mask 比例随机采样，K=2 推理无需重训，但需先测 SFT 起点在 K=2 下的成功率并记录与 K=12 的差距 |
@@ -400,6 +400,8 @@ $$
 不含 pilot、$K$ 校准、SFT 训练中验证和可选推理消融。若 episode 平均实际执行 $\bar H$ 个物理步，环境工作量约为 $22{,}000\bar H$；LIBERO-10 episode 明显更长。原生 OpenVLA 与 DDVLA 的决策频率和生成开销可能不同，还要分别测模型推理时间。评测是不可忽略的成本。
 
 ### 9.3 如何从 pilot 估算 GPU-hours
+
+**CPU 渲染吞吐实测（2026-11-02，`scripts/bench/bench_libero_cpu_render.py`，OSMesa，LIBERO-Spatial 任务 0，2 相机 256×256，零动作，原始结果 `logs/bench_cpu_render_sweep.jsonl`）：** 单环境纯物理 15.5 ms/步，带渲染 280 ms/步（`LP_NUM_THREADS=1`），渲染占九成以上。多进程总吞吐最高的是 96 进程 × `LP_NUM_THREADS=1`：每步都渲染 232 步/秒，每 8 步渲染一次（即只在决策步渲染）1281 步/秒，快 5.5 倍；192 进程反而下降（每步渲染 176，跳帧 942）。按四 suite 2,000 episodes、每个 episode 都跑满上限（220/280/300/520 步，加 10 步 settle）的最坏情况约 68 万物理步估算，仅仿真部分约 9 分钟（跳帧）对 49 分钟（每步渲染），尚不含模型推理与 reset（约 2.2 s/次）。评测与 rollout 默认开启 `skip_intermediate_renders`、成功即停、按 suite 设步数上限。
 
 先量出单 run 的：模型加载时间、环境吞吐、采样时长、更新时长、评测时长与显存峰值。整体持续吞吐若为 $q$ 物理步/秒，可先粗估：
 
