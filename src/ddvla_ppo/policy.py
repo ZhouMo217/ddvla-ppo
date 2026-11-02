@@ -7,7 +7,8 @@ how the 56 action tokens are generated. Compared with the OFT policy this class:
 - feeds ``<mask>`` / already-fixed token embeddings at action positions instead of zeros, and keeps
   the trailing STOP token in the sequence, both as DDVLA does at SFT and inference time;
 - appends DDVLA's projected proprio token after the vision patches;
-- by default preprocesses camera images as DDVLA's evaluation does (``image_preprocess``);
+- optionally preprocesses camera images as DDVLA's evaluation does (``image_preprocess=ddvla``);
+  the default keeps RLinf's processor, which assumes SFT without random-crop augmentation;
 - decodes with ``ddvla_ppo.decoding`` and returns per-position log-probs that RLinf sums per decision
   under ``algorithm.logprob_type: chunk_level``;
 - records the sampling temperature in ``forward_inputs`` because RLinf only forwards it to the actor
@@ -84,7 +85,7 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         choice_temperature: float = 1.0,
         use_proprio: bool = True,
         proprio_dim: int = 8,
-        image_preprocess: str = "ddvla",
+        image_preprocess: str = "rlinf",
     ) -> None:
         super().__init__(config, action_dim, num_action_chunks, add_value_head, max_prompt_length)
         self.proprio_projector = ProprioProjector(llm_dim=self.llm_dim, proprio_dim=proprio_dim) if use_proprio else None
@@ -125,7 +126,7 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         return images.permute(0, 1, 4, 2, 3)
 
     def _prepare_inputs(self, env_obs: dict[str, Any]) -> dict[str, torch.Tensor]:
-        """Turn RLinf env observations into model inputs (OFT policy preprocessing plus DDVLA's image transform)."""
+        """Turn RLinf env observations into model inputs (OFT policy preprocessing, optionally DDVLA's image transform)."""
         task_descriptions = [f"In: What action should the robot take to {t.lower()}?\nOut: " for t in env_obs["task_descriptions"]]
         images = [self._camera_images(env_obs["main_images"])]  # [B, 1, C, H, W]
         if self.vision_backbone.get_num_images_in_input() > 1:
@@ -359,7 +360,7 @@ def build_ddvla(cfg: DictConfig, torch_dtype=torch.bfloat16) -> DDVLAForRLAction
         choice_temperature=cfg.get("choice_temperature", 1.0),
         use_proprio=cfg.get("use_proprio", True),
         proprio_dim=cfg.get("proprio_dim", 8),
-        image_preprocess=cfg.get("image_preprocess", "ddvla"),
+        image_preprocess=cfg.get("image_preprocess", "rlinf"),
     )
     attn = model.language_model.config._attn_implementation
     assert attn == "sdpa", f"expected sdpa attention for bidirectional decoding, found {attn!r}"

@@ -63,7 +63,7 @@ dVLA-RL 的论文骨干是 MM-ACT；本项目采用 OpenVLA 系 DDVLA，因此�
 | 视觉语言底座 | OpenVLA 7B 系，具体 revision 随 checkpoint 固定 | 不从零预训练 |
 | 动作生成 | DDVLA 多步 masked decoding | 不能用普通自回归 OpenVLA 冒充离散扩散策略 |
 | 训练参数 | SFT：LoRA rank 32（all-linear）；RL：在 SFT 的 LoRA 上继续训练 + 新增 value head | 2026-11-02 定。SFT 沿用 DDVLA/OFT 官方配方（DDVLA `finetune.py` 只支持 LoRA）；E-1 与 E0 同一训练方式，E1 的 3 个 seed 同一训练方式。RLinf 默认 `is_lora: False`（全量），配置时须显式开 LoRA。LoRA 不训练 embedding，`<mask>` 嵌入保持初始值；优化器状态和可训练参数需记录 |
-| 观测 | 沿用选定 DDVLA checkpoint 的视角、本体状态和预处理 | 不为了接框架而静默删掉输入模态 |
+| 观测 | 2 相机 + 本体状态（8 维，投影为 1 个 token）；图像预处理默认用 RLinf 处理器（`image_preprocess=rlinf`） | 2026-11-02 定。DDVLA 官方评测另有 JPEG 往返、lanczos3 缩放与 90% 中心裁剪，用于匹配其带随机裁剪增强的 SFT；本项目改为 E0 与 E-1 的 SFT 都关闭随机裁剪（`--image_aug False`），训练与评测都不裁剪。DDVLA 变换保留为开关 `image_preprocess=ddvla`。不为了接框架而静默删掉输入模态 |
 | chunk 长度 | 沿用 SFT checkpoint，预期以官方 8 步配方为起点 | 加载后核对实际值；不能只看文件名猜 |
 | 生成步数 | $K=2$，对齐 dVLA-RL 的 LIBERO 设置（其附录 C） | DDVLA 原生为 12；SFT 时 mask 比例随机采样，K=2 推理无需重训，但需先测 SFT 起点在 K=2 下的成功率并记录与 K=12 的差距 |
 | 解码规则 | 离散 mask 去噪 + 按置信度的 Gumbel-TopK 固定位置 + cosine 调度；不做二次重掩码，不用 token critic | 即 DDVLA 在 LIBERO 上实际启用的配置，与 dVLA-RL 的调度器一致；每个位置只固定一次 |

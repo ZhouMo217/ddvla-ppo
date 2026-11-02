@@ -77,6 +77,8 @@ def main():
             "mask_token_id": ref["mask_token_id"],
             "num_denoise_steps": 2,
             "use_proprio": True,
+            # DDVLA's reference was produced with its own image transform; compare like with like.
+            "image_preprocess": "ddvla",
             # Fields RLinf's OFT policy reads from the model config (as in its model/openvla_oft.yaml).
             "hidden_size": 4096,
             "vocab_size": 32000,

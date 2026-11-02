@@ -16,7 +16,7 @@
 - [ ] **padding 与位置编号对拍**：RLinf 把 prompt 左补到 128，并把 BOS 挪回第 0 位，pad 落在图像 patch 与 prompt 之间；位置编号用 `attention_mask.cumsum − 1` 跳过 pad。理论上与 DDVLA 无 pad 时等价，需在环境 A/B 用同一观测对拍 logits 确认。
 - [x] **环境 B 换装 DDVLA 包**：不需要。环境 B 的 `prismatic`（moojink openvla-oft）与 DDVLA 在视觉骨干、proprio 投影、多模态拼接上代码相同，只差 mask 相关的配置字段；`ddvla` 策略继承 RLinf 的 OFT 类，mask_token_id 从 checkpoint 的 config.json 或 `model.mask_token_id` 读取。
 
-- [ ] **E-1 的图像预处理**：RLinf 内置 `openvla_oft` 策略的处理器没有 DDVLA/OFT 官方评测的 JPEG 往返、lanczos3 缩放和 90% 中心裁剪（`src/ddvla_ppo/image_preprocess.py`）。E-1 用 OFT 官方配方在 RLDS 数据上 SFT，评测时也必须用同一套预处理，否则 E-1 与 E0 的对比不公平；接 E-1 评测时在其策略前加同一个变换。
+- [ ] **SFT 关闭随机裁剪**：评测默认用 RLinf 处理器（不裁剪），所以 E0（DDVLA `finetune.py`）与 E-1（OFT 配方）的 SFT 都要加 `--image_aug False`，否则训练时看 90% 裁剪、评测时看全视野。若改回带裁剪增强的 SFT，评测就切到 `image_preprocess=ddvla`，E-1 也要用同一变换。
 
 ## 以后再考虑
 

@@ -7,9 +7,10 @@ DDVLA's evaluation (``experiments/robot/openvla_utils.py``: ``resize_image_for_p
 2. resize to 224 with TF lanczos3 + antialias;
 3. crop the central 90% of the area and resize back to 224 (training used random 90% crops).
 
-RLinf's OpenVLA-OFT processor skips all three, which changes the action logits substantially on the
-same raw observation (``scripts/smoke/ab_parity_compare.py``). The same TF ops are used here so that the
-uint8 images handed to the processor match DDVLA's.
+RLinf's OpenVLA-OFT processor skips all three. Use this transform (``image_preprocess=ddvla``) when the
+policy was fine-tuned with DDVLA's random-crop augmentation; with RLinf's processor (the default), the
+SFT run should disable that augmentation (``--image_aug False``) so train and eval images agree. The
+same TF ops are used here so that the uint8 images handed to the processor match DDVLA's.
 """
 
 import numpy as np
