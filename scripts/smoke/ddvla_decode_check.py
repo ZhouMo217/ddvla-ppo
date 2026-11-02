@@ -167,7 +167,7 @@ def main():
         cap = capture_closure(vla, proprio_projector, inputs, proprio, seed=0)
         with torch.inference_mode():
             out = decode(cap["fn"], 1, L, rollout_cfg, device="cuda", generator=torch.Generator("cuda").manual_seed(0))
-            recomputed, _ = recompute_logprobs(cap["fn"], out.tokens, out.fixed_step, rollout_cfg)
+            recomputed, _, _ = recompute_logprobs(cap["fn"], out.tokens, out.fixed_step, rollout_cfg)
         gap = (recomputed - out.logprobs).abs()
         name = str(dtype).split(".")[-1]
         report[f"zero_update_K2_{name}"] = {

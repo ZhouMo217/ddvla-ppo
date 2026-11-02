@@ -1,0 +1,13 @@
+"""RLinf extension module: ``export RLINF_EXT_MODULE=ddvla_ppo.rlinf_ext``.
+
+RLinf imports this module in every Ray worker and calls ``register()``, so ``model_type: ddvla`` is
+available wherever the model is built (registration in the driver alone does not reach workers).
+"""
+
+
+def register() -> None:
+    from rlinf.models import register_model
+
+    from ddvla_ppo.policy import build_ddvla
+
+    register_model("ddvla", build_ddvla, category="embodied")

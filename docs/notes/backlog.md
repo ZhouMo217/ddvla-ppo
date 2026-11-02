@@ -14,7 +14,7 @@
 - [ ] **本体状态（proprio）**：DDVLA 用 8 维 proprio，经 `proprio_projector` 投影成 1 个 token；RLinf OFT 配置默认 `use_proprio: False`。需加载投影器权重、按相同位置拼接，并确认 RLinf LIBERO 封装输出的 state 定义与 DDVLA 训练数据一致。
 - [ ] **按 suite 反归一化**：四 suite 混合（`libero_4_task_suites_no_noops`）每个 suite 各有一套 q01/q99；RLinf 配置只有一个 `unnorm_key`。适配器需按任务所属 suite 选择。
 - [ ] **padding 与位置编号对拍**：RLinf 把 prompt 左补到 128，并把 BOS 挪回第 0 位，pad 落在图像 patch 与 prompt 之间；位置编号用 `attention_mask.cumsum − 1` 跳过 pad。理论上与 DDVLA 无 pad 时等价，需在环境 A/B 用同一观测对拍 logits 确认。
-- [ ] **环境 B 换装 DDVLA 包**：DDVLA 的包名也是 `openvla-oft`，用 `uv pip install -e --no-deps third_party/DiscreteDiffusionVLA` 替换 moojink 版；之后重跑 OFT 冒烟，确认没有破坏现有 OFT 路径。
+- [x] **环境 B 换装 DDVLA 包**：不需要。环境 B 的 `prismatic`（moojink openvla-oft）与 DDVLA 在视觉骨干、proprio 投影、多模态拼接上代码相同，只差 mask 相关的配置字段；`ddvla` 策略继承 RLinf 的 OFT 类，mask_token_id 从 checkpoint 的 config.json 或 `model.mask_token_id` 读取。
 
 ## 以后再考虑
 

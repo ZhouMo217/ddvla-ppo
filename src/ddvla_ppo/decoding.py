@@ -166,7 +166,8 @@ def recompute_logprobs(
     fixed_step: torch.Tensor,
     cfg: DecodeConfig,
     steps: Optional[list[int]] = None,
-) -> tuple[torch.Tensor, Any]:
+    return_entropy: bool = False,
+) -> tuple[torch.Tensor, Any, Optional[torch.Tensor]]:
     """Teacher-forced log-prob of a recorded path under the current parameters.
 
     Args:
@@ -174,21 +175,28 @@ def recompute_logprobs(
         tokens: ``[B, L]`` final tokens from ``decode``.
         fixed_step: ``[B, L]`` fixing step from ``decode``.
         cfg: The same decoding config used at rollout.
-        steps: Denoising steps to evaluate; defaults to all. Positions fixed at other steps get 0,
-            so e.g. ``steps=[cfg.num_steps - 1]`` gives the last-step-only objective with one forward.
+        steps: Denoising steps to evaluate; defaults to all. Positions fixed at other steps get 0.
+        return_entropy: Also return the entropy of each position's sampling distribution at the
+            step it was fixed.
 
     Returns:
-        ``([B, L] float32 per-position log-probs, aux of step 0 or None if step 0 was skipped)``.
+        ``([B, L] float32 per-position log-probs, aux of step 0 or None if step 0 was skipped,
+        [B, L] float32 entropy or None)``.
     """
     steps = list(range(cfg.num_steps)) if steps is None else steps
     out = torch.zeros(tokens.shape, dtype=torch.float32, device=tokens.device)
+    entropy = torch.zeros_like(out) if return_entropy else None
     first_aux = None
     for step in steps:
         logits, aux = logits_fn(step_inputs(tokens, fixed_step, step, cfg.mask_token_id))
         if step == 0:
             first_aux = aux
-        token_logp = F.log_softmax(_scaled_logits(logits, cfg), dim=-1).gather(
-            -1, tokens.unsqueeze(-1)
-        ).squeeze(-1)
-        out = torch.where(fixed_step == step, token_logp, out)
-    return out, first_aux
+        logp = F.log_softmax(_scaled_logits(logits, cfg), dim=-1)
+        token_logp = logp.gather(-1, tokens.unsqueeze(-1)).squeeze(-1)
+        here = fixed_step == step
+        out = torch.where(here, token_logp, out)
+        if return_entropy:
+            # Excluded ids have p = 0 and logp = -inf; their 0 * -inf term is defined as 0.
+            step_entropy = -(logp.exp() * logp).nan_to_num(nan=0.0).sum(dim=-1)
+            entropy = torch.where(here, step_entropy, entropy)
+    return out, first_aux, entropy

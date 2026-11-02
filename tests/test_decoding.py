@@ -111,7 +111,7 @@ def test_zero_update_recompute_matches_rollout(num_steps, action_vocab_only, tem
     model = ToyBidirectional(batch_size=4)
     out = decode(model.logits_fn, 4, L, cfg, generator=torch.Generator().manual_seed(3))
     with torch.no_grad():
-        recomputed, aux = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg)
+        recomputed, aux, _ = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg)
     assert torch.equal(recomputed, out.logprobs)
     assert torch.equal(aux, out.first_aux)
 
@@ -121,7 +121,7 @@ def test_last_step_only_recompute():
     model = ToyBidirectional(batch_size=4)
     out = decode(model.logits_fn, 4, L, cfg, generator=torch.Generator().manual_seed(4))
     with torch.no_grad():
-        last, aux = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg, steps=[1])
+        last, aux, _ = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg, steps=[1])
     last_mask = out.fixed_step == 1
     assert torch.equal(last[last_mask], out.logprobs[last_mask])
     assert torch.all(last[~last_mask] == 0)
@@ -133,7 +133,7 @@ def test_recompute_has_gradient_and_rollout_does_not():
     model = ToyBidirectional(batch_size=2)
     out = decode(model.logits_fn, 2, L, cfg, generator=torch.Generator().manual_seed(5))
     assert not out.logprobs.requires_grad
-    recomputed, aux = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg)
+    recomputed, aux, _ = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg)
     (recomputed.sum() + aux.sum()).backward()
     assert model.head.weight.grad is not None and model.head.weight.grad.abs().sum() > 0
     assert model.value.weight.grad.abs().sum() > 0
@@ -144,9 +144,9 @@ def test_batch_matches_single_sample_recompute():
     model = ToyBidirectional(batch_size=4)
     out = decode(model.logits_fn, 4, L, cfg, generator=torch.Generator().manual_seed(6))
     with torch.no_grad():
-        batched, _ = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg)
+        batched, _, _ = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg)
         for i in range(4):
-            single, _ = recompute_logprobs(
+            single, _, _ = recompute_logprobs(
                 lambda t, i=i: model.logits_fn(t, obs=model.obs[i : i + 1]),
                 out.tokens[i : i + 1],
                 out.fixed_step[i : i + 1],
@@ -181,3 +181,16 @@ def test_matches_ddvla_parallel_decode(num_steps, seed):
         torch.manual_seed(100 + seed)
         out = decode(model.logits_fn, 1, L, cfg)
     assert torch.equal(out.tokens, ref_iters[:, -1])
+
+
+@pytest.mark.parametrize("action_vocab_only", [True, False])
+def test_recompute_entropy(action_vocab_only):
+    """Entropy is finite, non-negative, and bounded by log of the support size."""
+    cfg = DecodeConfig(num_steps=2, action_vocab_only=action_vocab_only)
+    model = ToyBidirectional(batch_size=2)
+    out = decode(model.logits_fn, 2, L, cfg, generator=torch.Generator().manual_seed(7))
+    with torch.no_grad():
+        _, _, entropy = recompute_logprobs(model.logits_fn, out.tokens, out.fixed_step, cfg, return_entropy=True)
+    support = cfg.n_action_bins if action_vocab_only else cfg.vocab_size
+    assert torch.all(torch.isfinite(entropy)) and torch.all(entropy >= 0)
+    assert torch.all(entropy <= torch.log(torch.tensor(float(support))) + 1e-4)
