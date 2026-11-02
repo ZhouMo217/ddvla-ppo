@@ -1,7 +1,7 @@
 # 基于 OpenVLA 与 RLinf 的离散扩散 VLA PPO 后训练：项目规划与实验方案
 
 > 制定日期：2026-10-29。  
-> 更新：加入原生 OpenVLA + SFT 基线，补充“最后一步生成项 PPO”的直观解释；2026-10-30 增加运行环境（§4.3），范围改为四 suite 联合训练、沿用 LIBERO 标准评测协议（§3.2、§8、§9）。  
+> 更新：加入原生 OpenVLA + SFT 基线，补充“最后一步生成项 PPO”的直观解释；2026-10-30 增加运行环境（§4.3），范围改为四 suite 联合训练、沿用 LIBERO 标准评测协议（§3.2、§8、§9）；2026-11-02 E-1 改为 OpenVLA-OFT 离散 token 版（§7.0），PPO 超参数对齐 dVLA-RL（§12）。  
 > 项目目标：完成一个可复现、可评测、能清楚解释技术细节的机器人强化学习工程项目。  
 > 技术路线：**OpenVLA 底座 → DDVLA 离散动作生成 → 借鉴 dVLA-RL 的去噪路径 PPO → RLinf 训练与评测**。  
 > 范围约定（2026-10-30 更新）：**正式实验在 LIBERO 四个 suite（Spatial、Object、Goal、Long/`libero_10`，共 40 个任务）上联合训练一个模型，按 suite 分别评测**；调试阶段只用 `libero_spatial`（先其中 1—2 个任务）。  
@@ -13,21 +13,21 @@
 
 | 编号 | 实验组 | 正式训练 seed | PPO 训练次数 | 回答的问题 |
 |---|---|---|---:|---|
-| E-1 | 原生 OpenVLA（自回归动作生成）+ 四 suite 联合 SFT，不做 RL | 单独 1 个 SFT checkpoint | 0 | 未改造为离散扩散的原生方案表现如何？ |
+| E-1 | OpenVLA-OFT（离散 token 一次并行解码）+ 四 suite 联合 SFT，不做 RL | 单独 1 个 SFT checkpoint | 0 | 同样输入与动作表示下，一次并行解码表现如何？ |
 | E0 | 同一个 DDVLA SFT checkpoint，不做 RL | 无新增训练 seed | 0 | 模型原本能做到什么程度？ |
 | E1 | DDVLA + 完整去噪路径 token 生成项 + PPO | 42、123、2026 | 3 | 加入 PPO 后是否改善任务成功率？ |
 | E2（可选） | 同一 DDVLA + 仅最后一步生成项 + PPO | 42、123、2026 | 3 | 计入完整去噪路径与最后一步近似有何差异？ |
 | **完整版本合计** | **4 组设置** | **两组 PPO 各 3 个 seed** | **6** | **原生方案参照 + RL 效果对照 + 一个方法消融** |
 
-42、123、2026 是 PPO 训练随机种子，不是 3 个不同 SFT checkpoint。**E0/E1/E2 共享一个 DDVLA SFT 起点；E-1 使用单独的原生 OpenVLA SFT checkpoint。**两条 SFT 分支尽量从同一 OpenVLA 基础权重出发、使用同一套演示数据，不能再称“所有组共享同一 SFT checkpoint”。
+42、123、2026 是 PPO 训练随机种子，不是 3 个不同 SFT checkpoint。**E0/E1/E2 共享一个 DDVLA SFT 起点；E-1 使用单独的 OpenVLA-OFT SFT checkpoint。**两条 SFT 分支尽量从同一 OpenVLA 基础权重出发、使用同一套演示数据，不能再称“所有组共享同一 SFT checkpoint”。
 
 另外单独计算：
 
-- **SFT 准备：0—2 次训练，按两条分支分别计算。**原生 OpenVLA SFT 和 DDVLA SFT 各需一个兼容 checkpoint；都没有时各训练一次，共 2 次。若复用公开权重，必须核对训练数据、基础权重和输入配置；不一致时只作方案参照，不能声称严格控制了动作生成机制以外的变量。
+- **SFT 准备：0—2 次训练，按两条分支分别计算。**OpenVLA-OFT SFT 和 DDVLA SFT 各需一个兼容 checkpoint；都没有时各训练一次，共 2 次。若复用公开权重，必须核对训练数据、基础权重和输入配置；不一致时只作方案参照，不能声称严格控制了动作生成机制以外的变量。
 - **短程调试：最多 2 次 pilot。**验证概率、奖励、critic 和吞吐，不作为正式结果。
 - **可选推理消融：0 次训练。**正式训练结束后，对 checkpoint 改生成步数做评测；属于额外评测，不能混入主表。
 
-优先交付 **E-1 + E0 + E1：3 组设置、3 次正式 PPO 训练**。这条主线可以展示“原生 SFT → 离散扩散 SFT → 离散扩散 PPO”三种方案的实际表现。E2 用来理解内部路径更新的作用，不是项目能否成立的硬门槛。
+优先交付 **E-1 + E0 + E1：3 组设置、3 次正式 PPO 训练**。这条主线可以展示“一次并行解码 SFT → 多步离散去噪 SFT → 离散去噪路径 PPO”三种方案的实际表现。E2 用来理解内部路径更新的作用，不是项目能否成立的硬门槛。
 
 不安排 GRPO、mask 代理奖励、chunk 分叉、RoboTwin、连续 FM 模型、MM-ACT 跨骨干对照，也不做大规模超参数网格搜索。
 
@@ -72,7 +72,7 @@ dVLA-RL 的论文骨干是 MM-ACT；本项目采用 OpenVLA 系 DDVLA，因此�
 
 OpenVLA 的普通 SFT 权重、OpenVLA-OFT checkpoint 和 DDVLA checkpoint 不可不经验证地互换。能加载权重不等于动作分布、attention mask、action tokenizer 和归一化统计匹配。
 
-新增 E-1 使用的是原生 OpenVLA 的动作生成与 SFT 配方，不以 OpenVLA-OFT 的并行解码或连续动作头替代。“原生”与“未微调”也不是一回事：它仍需在本项目四 suite 演示数据上做 SFT。OpenVLA 官方只发布单 suite 微调权重（如 `openvla-7b-finetuned-libero-spatial`），不能作为四 suite 联合的 E-1；它只在调试阶段用作 Spatial 上的原生参照。[R5]
+E-1 使用 OpenVLA-OFT 的离散 token 并行解码版（详见 §7.0），需在本项目四 suite 演示数据上自行 SFT。RLinf 文档所用的 `Openvla-oft-SFT-libero-spatial-traj1` 是 Spatial 单 suite、单条演示的低数据权重，只用于环境 B 冒烟，不能作 E-1；OpenVLA 官方的单 suite 权重（如 `openvla-7b-finetuned-libero-spatial`）同样只作调试参照。[R5]
 
 DDVLA 官方是逐 suite 单独训练并报告；本项目四 suite 联合训练是自定的配方，没有可直接对照的官方数字。官方单 suite 结果只作数量级参考。
 
@@ -134,7 +134,7 @@ DDVLA 官方实现的包名同为 `openvla-oft`，固定 `torch==2.2.0` 并依�
 |---|---|---|---|
 | A：DDVLA 官方参考 | `third_party/DiscreteDiffusionVLA/.venv`（Python 3.10） | P0/P1：复现官方 Spatial 评测、DDVLA SFT（E0）；作为模型输出与 log-prob 的对齐基准 | 按 DDVLA `SETUP.md` 与 `LIBERO.md`：`pip install -e DiscreteDiffusionVLA`、`pip install -e LIBERO`、`libero_requirements.txt`、`numpy==1.26.0`、`flash-attn==2.5.5` |
 | B：RLinf + DDVLA | `RLinf/.venv` | P2—P5：模型适配、rollout/重算、PPO（E1/E2） | `bash requirements/install.sh embodied --model openvla-oft --env libero`，再以 `uv pip install -e --no-deps` 用本地 DDVLA 替换其中的 `openvla-oft` |
-| C：原生 OpenVLA | `RLinf/.venv-openvla` | E-1：原生 OpenVLA SFT 与评测 | `bash requirements/install.sh embodied --model openvla --env libero --venv .venv-openvla` |
+| C：原生 OpenVLA | `RLinf/.venv-openvla` | 备用：E-1 已改为 OFT（§7.0），在环境 B 中训练评测；C 仅在需要原生 OpenVLA 参照时使用 | `bash requirements/install.sh embodied --model openvla --env libero --venv .venv-openvla` |
 
 - 环境 A 是“与模型侧独立评测输出一致”这条验收的基准。环境 B 中同一 checkpoint、同一观测的动作与 log-prob 要与 A 比对；不一致时先排查依赖版本差异，再查适配代码。
 - 仿真统一用原生 LIBERO（`--env libero`），不用 `maniskill_libero`，与 DDVLA 评测路径一致。DDVLA README 指出成功率受 `mujoco`、`diffusers` 版本影响（Spatial 评测为 `mujoco==3.3.6`、`diffusers==0.30.3`），各环境实际版本记入依赖清单。
@@ -261,17 +261,17 @@ PPO 可用有限 horizon 的 rollout 加 bootstrap 更新，不要求每次优�
 
 ## 7. 正式实验矩阵与对照解释
 
-### 7.0 E-1：原生 OpenVLA + SFT，新增方案参照
+### 7.0 E-1：OpenVLA-OFT（离散 token 并行解码）+ SFT，解码方式对照
 
-保留原生自回归动作生成，在与 E0 相同的四 suite 演示数据上做 SFT，不做 PPO。保存独立权重指纹、数据 manifest、训练曝光量及计算成本。
+2026-11-02 起 E-1 由原生 OpenVLA 改为 OpenVLA-OFT 的离散 token 版（RLinf `openvla_oft` 所用形式）：2 相机 + 本体状态、8 步 chunk、双向注意力、256 bin 动作 token，一次前向并行输出全部 56 个 token，用交叉熵 SFT。它与 DDVLA 的输入、骨干和动作表示一致，差别只在动作生成：一次并行解码，还是 K 轮 mask 去噪。dVLA-RL 把 1 步并行解码视为去噪路径 $K=1$ 的退化情形，E-1 对应的正是这一端。
 
-它与 E0 回答“原生 OpenVLA SFT 和 DDVLA SFT 两种方案有什么效果及成本差异”；E0 与 E1 才是“在同一离散扩散 SFT 起点上加入 PPO”的直接对照。
+在与 E0 相同的四 suite 演示数据上做 SFT，不做 PPO，在环境 B 中训练与评测。保存独立权重指纹、数据 manifest、训练曝光量及计算成本。不用 OFT 官方的 L1 回归连续动作头：它不给出动作概率，与 E0 的动作表示也不同。原生 OpenVLA（自回归、单相机、单步动作）不再训练，只引用公开数字作背景。
 
-原生 OpenVLA 和 DDVLA 可能在预测/执行的 chunk 长度、观测刷新频率、相机数量、本体状态输入、attention 规则和 SFT 目标上存在差异。优先对齐可共享的条件：基础权重、演示轨迹、数据划分、物理控制频率、测试状态和终止标准，并记录其余差异。
+它与 E0 回答“同样的输入和动作表示下，一次并行解码与多步离散去噪的 SFT 效果及成本差异”；E0 与 E1 才是“在同一离散扩散 SFT 起点上加入 PPO”的直接对照。按实际曝光的演示样本及 GPU-hours 记录 SFT 预算，单纯相同 optimizer step 不代表相同训练量。
 
-不要为强行对齐而把 E-1 也改成新的 chunk 解码器，否则失去“原生方案参照”的含义；也不能把未对齐的整体配方差异全部归功于离散扩散。按实际曝光的演示样本及 GPU-hours 记录 SFT 预算，单纯相同 optimizer step 不代表相同训练量。
+第一版 E-1 和 E0 各训练一个 SFT checkpoint，节省预算。这意味着二者比较不能估计 SFT 训练种子方差；3 个 PPO seed 只评估从固定 E0 出发的 RL 稳定性。
 
-第一版 E-1 和 E0 各训练或采用一个 SFT checkpoint，节省预算。这意味着二者比较不能估计 SFT 训练种子方差；3 个 PPO seed 只评估从固定 E0 出发的 RL 稳定性。
+由于 DDVLA 训练时 mask 比例随机采样、包含全 mask 输入，同一个 E0 权重也可以用 $K=1$ 解码。可选推理消融 O1 中的 $K=1$ 与 $K=2$ 对比，是“同一权重、只改解码步数”的补充证据，与 E-1 互相印证。
 
 ### 7.1 E0：离散扩散 DDVLA + SFT
 
@@ -417,7 +417,7 @@ $$
 | 阶段 | 工作 | 必须通过的门槛 | 产物 |
 |---|---|---|---|
 | P0：依赖与模型确认 | 按 §4.3 建立环境 A/B/C，固定 RLinf、DDVLA、LIBERO revisions，确认 checkpoint 与数据；GPU 冒烟（环境 B 官方 OFT GRPO 短程、环境 A DDVLA SFT 短程） | 权重、预处理、动作归一化一致；suite 能正常启动 | 依赖清单、模型指纹、冒烟日志 |
-| P1：两条 SFT 分支 | 原生 OpenVLA SFT 与 DDVLA SFT 各准备一个 checkpoint | 数据、基础权重可追踪，任务上存在可重复的成功 | E-1/E0 checkpoint、配方差异表、四 suite 标准评测与视频 |
+| P1：两条 SFT 分支 | OpenVLA-OFT（离散 token）SFT 与 DDVLA SFT 各准备一个 checkpoint | 数据、基础权重可追踪，任务上存在可重复的成功 | E-1/E0 checkpoint、配方差异表、四 suite 标准评测与视频 |
 | P2：概率与数据接口 | 路径记录、teacher-forced 重算、value 接口 | ratio 一致性、mask、padding、末端状态测试通过 | 模型适配器及单元测试 |
 | P3：PPO 小闭环 | 1—2 个任务上短程 rollout/update/save/resume | 参数确实更新，采样/学习同步正确；无持续数值异常 | pilot 日志与成本报告 |
 | P4：主实验 | 固定四 suite 共 40 任务的联合配置，完成 E1 | 3 个 seed，按预算与 §8 评测协议完成 | 主结果、曲线、成本表 |
@@ -504,7 +504,7 @@ $$
 
 | 方法 | SFT 指纹 | PPO 训练环境步数 | Test SR 与统计口径 | 相对 E0 提升（百分点） | GPU-hours | 峰值显存 |
 |---|---|---:|---|---|---:|---:|
-| E-1：原生 OpenVLA + SFT | 独立 SFT 指纹，待填 | 0 | 单 SFT checkpoint，报告成功数/总数 | 方案参照，不作 RL 增益 | SFT/评测分列 | 待填 |
+| E-1：OpenVLA-OFT（离散 token）+ SFT | 独立 SFT 指纹，待填 | 0 | 单 SFT checkpoint，报告成功数/总数 | 方案参照，不作 RL 增益 | SFT/评测分列 | 待填 |
 | E0：DDVLA + SFT | 待填 | 0 | 单 SFT checkpoint，报告成功数/总数 | — | SFT/评测分列 | 待填 |
 | E1：Path PPO | 同 E0 | 2,000,000 / seed，或冻结后的预算 | 待填 | 待填 | 待填 | 待填 |
 | E2：Last-step PPO（可选） | 同 E0 | 同 E1 | 待填 | 待填 | 待填 | 待填 |
@@ -562,7 +562,7 @@ ddvla-ppo/
 
 完成实验后，再追加真实数字：
 
-> 建立原生 OpenVLA SFT、DDVLA SFT 与 DDVLA PPO 在 LIBERO 四 suite 上的对照；在固定 DDVLA SFT 起点及交互预算下，完成 3 个 PPO 训练 seed 的实验，suite 测试成功率由 X 提升至 Y，并报告 GPU-hours 与推理延迟。若完成 E2，再描述去噪步骤目标消融。
+> 建立 OpenVLA-OFT SFT、DDVLA SFT 与 DDVLA PPO 在 LIBERO 四 suite 上的对照；在固定 DDVLA SFT 起点及交互预算下，完成 3 个 PPO 训练 seed 的实验，suite 测试成功率由 X 提升至 Y，并报告 GPU-hours 与推理延迟。若完成 E2，再描述去噪步骤目标消融。
 
 X、Y 和成本必须来自最终记录。若实验没有改善，写实现与诊断结论，不编造效果，不称“首个”，不称完全复现 dVLA-RL。
 
@@ -574,7 +574,7 @@ X、Y 和成本必须来自最终记录。若实验没有改善，写实现与�
 | R2 | DDVLA，`https://github.com/Liang-ZX/DiscreteDiffusionVLA`；论文 `https://arxiv.org/abs/2508.20072` | OpenVLA/OpenVLA-OFT 实现关系、LoRA、LIBERO 微调与评测；以实际分支和 commit 为准 |
 | R3 | RLinf，`https://github.com/RLinf/RLinf`；`docs/source-zh/rst_source/extending/new_model_fsdp.rst` | 外部模型注册、rollout 缓存与训练重算接口 |
 | R4 | LIBERO，`https://github.com/Lifelong-Robot-Learning/LIBERO` | suite/任务定义、初始化状态和评测环境 |
-| R5 | OpenVLA，`https://github.com/openvla/openvla` | 原生模型、LoRA 微调与 LIBERO 评测说明；E-1 不替换成 OpenVLA-OFT |
+| R5 | OpenVLA，`https://github.com/openvla/openvla` | 原生模型与 LIBERO 评测说明；仅作背景数字引用 |
 
 2026-10-30 起固定使用的版本（2026-10-29 的初版核对基于 RLinf `fab7f407`，此后改用当前版本）：
 

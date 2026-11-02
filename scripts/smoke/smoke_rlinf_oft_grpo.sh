@@ -15,6 +15,18 @@ mkdir -p $LOG_DIR
 export EMBODIED_PATH=$ROOT/RLinf/examples/embodiment
 export MUJOCO_GL=egl PYOPENGL_PLATFORM=egl ROBOT_PLATFORM=LIBERO LIBERO_TYPE=standard
 export PYTHONPATH=$ROOT/RLinf:$PYTHONPATH
+# env 子进程若因原生代码（MuJoCo/EGL）崩溃不会留下 Python traceback；打开 faulthandler 打印 C 栈
+export PYTHONFAULTHANDLER=1
+
+# 权重目录带 trust_remote_code 的 *_prismatic.py。16 个 worker 同时首次加载时会并发往
+# HF_HOME/modules 写这些文件，其中一个读到半截文件就报 "has no attribute 'OpenVLAConfig'"。
+# 先在单进程里加载一次，把 remote code 缓存写完整。
+python -c "
+import sys
+from transformers import AutoConfig, AutoProcessor
+AutoConfig.from_pretrained(sys.argv[1], trust_remote_code=True)
+AutoProcessor.from_pretrained(sys.argv[1], trust_remote_code=True)
+" $MODEL
 
 # 64 个并行环境 × 512 步 / chunk 8 = 4096 个决策样本；global batch 1024 可整除
 python examples/embodiment/train_embodied_agent.py \
