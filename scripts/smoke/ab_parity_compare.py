@@ -9,7 +9,8 @@ Checks:
    same action logits as DDVLA for an all-mask and a partially fixed action input;
 2. the same prompt left-padded to ``max_prompt_length`` as RLinf does, with position ids from the
    attention mask: logits unchanged;
-3. RLinf preprocessing from the raw observation vs DDVLA's: pixel_values and proprio differences;
+3. the policy's own preprocessing from the raw observation (RLinf processor plus
+   ``image_preprocess`` = ddvla) vs DDVLA's: pixel_values, proprio, and the resulting logits;
 4. end to end: ``predict_action_batch`` on a batch of 2, then ``default_forward`` on its
    ``forward_inputs`` reproduces ``prev_logprobs`` and ``prev_values``.
 
@@ -76,6 +77,12 @@ def main():
             "mask_token_id": ref["mask_token_id"],
             "num_denoise_steps": 2,
             "use_proprio": True,
+            # Fields RLinf's OFT policy reads from the model config (as in its model/openvla_oft.yaml).
+            "hidden_size": 4096,
+            "vocab_size": 32000,
+            "image_size": [224, 224],
+            "is_lora": False,
+            "low_cpu_mem_usage": True,
         }
     )
     model = build_ddvla(cfg, torch.float32).cuda().eval()
@@ -122,7 +129,7 @@ def main():
         report["3_proprio_max_abs_diff"] = (prepared["proprio"].cpu() - ref["proprio"].reshape(1, -1)).abs().max().item()
         ctx = model._encode_context(**prepared)
         logits, _ = model._logits_fn(ctx)(ref["x_mask"].cuda())
-        compare("3_rlinf_preprocessing_mask", logits[..., : model.vocab_size], ref["logits_mask"], report)
+        compare("3_policy_preprocessing_mask", logits[..., : model.vocab_size], ref["logits_mask"], report)
 
         # 4. end to end on a batch of 2
         batch_obs = {

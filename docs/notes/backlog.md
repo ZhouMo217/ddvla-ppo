@@ -16,6 +16,8 @@
 - [ ] **padding 与位置编号对拍**：RLinf 把 prompt 左补到 128，并把 BOS 挪回第 0 位，pad 落在图像 patch 与 prompt 之间；位置编号用 `attention_mask.cumsum − 1` 跳过 pad。理论上与 DDVLA 无 pad 时等价，需在环境 A/B 用同一观测对拍 logits 确认。
 - [x] **环境 B 换装 DDVLA 包**：不需要。环境 B 的 `prismatic`（moojink openvla-oft）与 DDVLA 在视觉骨干、proprio 投影、多模态拼接上代码相同，只差 mask 相关的配置字段；`ddvla` 策略继承 RLinf 的 OFT 类，mask_token_id 从 checkpoint 的 config.json 或 `model.mask_token_id` 读取。
 
+- [ ] **E-1 的图像预处理**：RLinf 内置 `openvla_oft` 策略的处理器没有 DDVLA/OFT 官方评测的 JPEG 往返、lanczos3 缩放和 90% 中心裁剪（`src/ddvla_ppo/image_preprocess.py`）。E-1 用 OFT 官方配方在 RLDS 数据上 SFT，评测时也必须用同一套预处理，否则 E-1 与 E0 的对比不公平；接 E-1 评测时在其策略前加同一个变换。
+
 ## 以后再考虑
 
 - [ ] **EGL 渲染间歇性 abort**（2026-11-02，8×H200 notebook）：RLinf OFT GRPO 冒烟中，env 子进程在 `robosuite read_pixels → mujoco.mjr_readPixels` 处 `Fatal Python error: Aborted`，rollout 跑数分钟到十几分钟后出现，GPU 0、5 都发生过。NVIDIA EGL 库、vendor json、`NVIDIA_DRIVER_CAPABILITIES=all`、RLinf 的 EGL 设备映射均正常；与 RLinf issue #432 同类，此前项目也只能用 CPU 渲染。当前冒烟与评测默认 OSMesa；若要恢复 EGL，先用独立脚本在单卡上多进程长时间渲染找出触发条件（并发数、是否与 CUDA 计算同卡）。
@@ -26,5 +28,6 @@
 
 - 2026-11-02 `src/ddvla_ppo/decoding.py`：batch 版解码（置信度 Gumbel-TopK + cosine，无 remask，采样范围开关）+ teacher-forced 重算。CPU 单测 40 项（`tests/test_decoding.py`）；GPU 上在真实 DDVLA 结构（openvla-7b 底座 + `<mask>` + 随机 proprio 投影器，未训练）检查通过（`scripts/smoke/ddvla_decode_check.py`）：fp32、K=12、全词表下与 DDVLA `predict_action` 内的原 `decode` 逐 token 一致（3 个种子）；K=2、仅动作 bin 下 rollout 与重算 log-prob 在 fp32 和 bf16 都逐位相等；batch=1 单次去噪前向 bf16 约 26 ms（H200）。
 - 2026-11-02 环境 A 依赖：Python 3.10 下 `tensorflow-metadata<=1.16` 要求 protobuf<4.21，wandb≥0.19 不支持 protobuf 3，固定 `wandb<0.19`（现为 0.18.7）。
+- 2026-11-02 RLinf `ddvla` 策略 A/B 对拍（`scripts/smoke/ab_parity_{dump,compare}.py`，fp32，GPU 4）：同输入下动作 logits 与 DDVLA 最大差 1e-4、argmax 全一致；加 RLinf 左 padding 后不变（1.8e-4）；策略自己的预处理（RLinf 处理器 + DDVLA 图像变换）得到的 pixel_values 平均差 3e-7、logits 最大差 2.8e-3、argmax 全一致；不加 DDVLA 图像变换时 logits 最大差 14.8、argmax 只有 77% 一致；端到端 rollout 与 `default_forward` 重算的 log-prob、value 逐位相等。
 - 2026-11-02 LIBERO 配置：直接调用某个 venv 的 python 而不 source 其 activate 时，LIBERO 会读 `~/.libero`，它可能指向另一个 venv 的副本（本机指向环境 C）。项目脚本已在开头按 `sys.prefix` 设置 `LIBERO_CONFIG_PATH`。
 - 2026-11-02 解码规则定为：离散 mask 去噪 + 置信度 Gumbel-TopK + cosine 调度，K=2，不做二次重掩码、不用 token critic，采样只在动作 bin 上（方案 §3.1）。
