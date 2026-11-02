@@ -1,0 +1,28 @@
+#!/bin/bash
+# GPU 冒烟：环境 B 跑 RLinf 官方 OpenVLA-OFT GRPO（LIBERO-Spatial）的短程版本。
+# 只验证 RLinf + EGL 渲染 + Ray + FSDP 端到端能跑通，不看效果。
+# 用法：bash smoke_rlinf_oft_grpo.sh [max_epochs]
+set -e
+ROOT=/mnt/workspace/data/jiangxu/ddvla-ppo
+source $ROOT/scripts/net_env.sh
+source $ROOT/RLinf/.venv/bin/activate
+cd $ROOT/RLinf
+MODEL=$ROOT/models/Openvla-oft-SFT-libero-spatial-traj1
+EPOCHS=${1:-2}
+LOG_DIR=$ROOT/runs/smoke_oft_grpo_$(date +%Y%m%d-%H%M%S)
+mkdir -p $LOG_DIR
+
+export EMBODIED_PATH=$ROOT/RLinf/examples/embodiment
+export MUJOCO_GL=egl PYOPENGL_PLATFORM=egl ROBOT_PLATFORM=LIBERO LIBERO_TYPE=standard
+export PYTHONPATH=$ROOT/RLinf:$PYTHONPATH
+
+# 64 个并行环境 × 512 步 / chunk 8 = 4096 个决策样本；global batch 1024 可整除
+python examples/embodiment/train_embodied_agent.py \
+    --config-path $EMBODIED_PATH/config --config-name libero_spatial_grpo_openvlaoft \
+    runner.logger.log_path=$LOG_DIR \
+    runner.max_epochs=$EPOCHS runner.save_interval=1000 runner.val_check_interval=-1 \
+    env.train.rollout_epoch=1 env.train.total_num_envs=64 \
+    env.eval.total_num_envs=8 env.eval.video_cfg.save_video=False \
+    actor.global_batch_size=1024 actor.micro_batch_size=32 \
+    rollout.model.model_path=$MODEL actor.model.model_path=$MODEL \
+    2>&1 | tee $LOG_DIR/run.log

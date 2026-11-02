@@ -1,0 +1,18 @@
+# 上游仓库：各自独立的 git，固定 revision 记录在方案 §17
+/RLinf/
+/third_party/
+
+# 权重、数据、日志与运行输出（大文件或机器产物）
+/models/
+/data/
+/logs/
+/runs/
+
+# 论文 PDF 等二进制参考资料
+/docs/*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv*/
