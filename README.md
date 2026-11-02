@@ -68,6 +68,10 @@ MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa python /mnt/workspace/data/jiangxu/ddv
 
 有 GPU 时渲染用 `MUJOCO_GL=egl`；RLinf 跑训练前先 `ray status`，`ray stop` 会停掉整机的 Ray。
 
+## 实验日志：SwanLab
+
+不用 wandb。RLinf 配置里用 `runner.logger.logger_backends: ["tensorboard", "swanlab"]`；DDVLA 等直接调用 wandb 的脚本，在入口处用 `sys.modules["wandb"] = swanlab`（即 `import swanlab as wandb`）替换。API key 由 `scripts/net_env.sh` 从共享盘上的私有文件 `/mnt/workspace/data/jiangxu/.secrets/swanlab.env`（`SWANLAB_API_KEY`，权限 600，不进 git）读入。环境 A 受 protobuf 3.20 约束装的是 swanlab 0.6.1，环境 B/C 为 0.10.3。
+
 ## 模型与数据（`scripts/setup/download_assets.sh`）
 
 | 路径 | 内容 | 用于 |

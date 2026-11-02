@@ -16,3 +16,5 @@ export UV_CACHE_DIR=$CACHE_ROOT/.uv-cache
 export UV_PYTHON_PREFERENCE=only-managed
 # HuggingFace 缓存（模型、LIBERO 资产等）也放共享盘
 export HF_HOME=$CACHE_ROOT/.hf-home
+# 实验日志用 SwanLab（不用 wandb）。API key 只放在共享盘上不进 git 的私有文件里
+[ -f "$CACHE_ROOT/.secrets/swanlab.env" ] && source "$CACHE_ROOT/.secrets/swanlab.env"
