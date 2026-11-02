@@ -20,8 +20,11 @@ hydra:
 
 cluster:
   num_nodes: 1
+  # Physical GPU ids. RLinf enumerates every GPU on the node and sets each worker's
+  # CUDA_VISIBLE_DEVICES itself, so an outer CUDA_VISIBLE_DEVICES does not restrict it.
+  # GPUs 0-3 of this notebook run other jobs.
   component_placement:
-    actor,env,rollout: all
+    actor,env,rollout: 4-7
 
 runner:
   task_type: embodied

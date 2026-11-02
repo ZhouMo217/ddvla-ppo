@@ -2,7 +2,8 @@
 # 一键启动 RLinf 训练（环境 B）。云平台任务与本机用同一个入口。
 #
 # 用法：bash scripts/launch/launch.sh <config 名，不带 .yaml> [hydra 覆盖参数...]
-#   例：CUDA_VISIBLE_DEVICES=4,5,6,7 bash scripts/launch/launch.sh libero_spatial_ppo_ddvla_pilot
+#   例：bash scripts/launch/launch.sh libero_spatial_ppo_ddvla_pilot
+# 用哪些 GPU 由配置里的 cluster.component_placement 决定（物理编号，如 4-7）。
 #
 # 前提：共享盘挂在 /mnt/workspace/data/jiangxu；镜像已装 LIBERO 渲染所需系统库（或先跑 scripts/setup/install_sys_deps.sh）。
 # 每次运行写到 runs/<config>-<时间>/：run.log、配置快照、git 版本。
@@ -10,6 +11,11 @@ set -e
 ROOT=/mnt/workspace/data/jiangxu/ddvla-ppo
 CONFIG=${1:?usage: launch.sh <config> [overrides...]}
 shift
+if [ -n "${CUDA_VISIBLE_DEVICES+x}" ]; then
+    echo "CUDA_VISIBLE_DEVICES is ignored by RLinf (it enumerates all GPUs and sets it per worker);" >&2
+    echo "choose GPUs with cluster.component_placement in the config instead, and unset CUDA_VISIBLE_DEVICES" >&2
+    exit 1
+fi
 source $ROOT/scripts/net_env.sh
 source $ROOT/RLinf/.venv/bin/activate
 
@@ -22,7 +28,6 @@ mkdir -p $RUN_DIR
 {
     echo "ddvla-ppo $(git -C $ROOT rev-parse HEAD)$(git -C $ROOT diff --quiet || echo ' (dirty)')"
     echo "RLinf     $(git -C $ROOT/RLinf rev-parse HEAD)"
-    echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-all}"
     echo "overrides: $*"
 } > $RUN_DIR/versions.txt
 cp $ROOT/configs/$CONFIG.yaml $RUN_DIR/
