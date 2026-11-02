@@ -18,6 +18,7 @@
 
 ## 以后再考虑
 
+- [ ] **EGL 渲染间歇性 abort**（2026-11-02，8×H200 notebook）：RLinf OFT GRPO 冒烟中，env 子进程在 `robosuite read_pixels → mujoco.mjr_readPixels` 处 `Fatal Python error: Aborted`，rollout 跑数分钟到十几分钟后出现，GPU 0、5 都发生过。NVIDIA EGL 库、vendor json、`NVIDIA_DRIVER_CAPABILITIES=all`、RLinf 的 EGL 设备映射均正常；与 RLinf issue #432 同类，此前项目也只能用 CPU 渲染。当前冒烟与评测默认 OSMesa；若要恢复 EGL，先用独立脚本在单卡上多进程长时间渲染找出触发条件（并发数、是否与 CUDA 计算同卡）。
 - [ ] **前缀 KV 缓存**：双向注意力下观测 token 会看到动作 token，K 轮之间无法复用。第一版不做（论文 LIBERO 用 K=2，代价约 2 倍）。若要做，需把注意力改成“观测不看动作”并重新 SFT。
 - [ ] **mujoco 版本**：环境 A 为 3.3.2，B/C 为 3.3.7，DDVLA Spatial 官方评测用 3.3.6。A/B 对拍时固定或记录。
 

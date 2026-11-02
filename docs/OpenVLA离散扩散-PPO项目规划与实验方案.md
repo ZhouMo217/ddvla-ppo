@@ -157,7 +157,8 @@ DDVLA 官方实现的包名同为 `openvla-oft`，固定 `torch==2.2.0` 并依�
 - CPU（OSMesa）冒烟：两环境都能建 Spatial 任务 0、加载初始状态 0、执行 10 步并渲染双相机，末端位姿一致；图像均值有 0.1 级差异，可能来自 mujoco 版本不同。A/B 对齐时需固定 mujoco 版本或记录该差异；DDVLA 的 Spatial 评测用 `mujoco==3.3.6`。
 - 每个 venv 通过 `activate` 设置独立的 `LIBERO_CONFIG_PATH=$VIRTUAL_ENV/.libero`，不共用 `~/.libero`；HF 缓存设为共享盘 `.hf-home`。
 - 环境 A 额外固定 `tensorflow-metadata==1.14.0`（TF 2.15 要求 protobuf<5）。
-- 依赖清单：`logs/envA_freeze.txt`、`logs/envB_freeze.txt`。GPU 冒烟（官方 OpenVLA-OFT GRPO 短程、DDVLA 官方评测）待有空闲 GPU 时补做。
+- 依赖清单：`logs/envA_freeze.txt`、`logs/envB_freeze.txt`。
+- **2026-11-02 GPU 冒烟（环境 B，8×H200）**：`scripts/smoke/smoke_rlinf_oft_grpo.sh` 跑 RLinf 官方 OFT GRPO（LIBERO-Spatial，权重 `Openvla-oft-SFT-libero-spatial-traj1`，64 个并行环境，2 轮）端到端通过：rollout、GRPO 更新、权重同步、checkpoint 保存都正常。EGL 渲染在 `mjr_readPixels` 处间歇性 abort（见 `docs/notes/backlog.md`），改用 OSMesa 后稳定：每轮 rollout（64 环境 × 512 步）约 175 s，actor 更新约 35 s，权重同步约 25 s；`success_once` 0.44 / 0.42。第 1 步 `actor/ratio` 均值 0.73、`approx_kl` 0.86，说明 rollout 与训练两端的 log-prob 并不一致（RLinf 默认 `recompute_logprobs` 关闭），这正是 §11.1 零更新检查要排除的问题，自研模型接入时必须先过这一关。DDVLA 官方评测（环境 A）的 GPU 冒烟待做。
 - 环境使用说明：`/mnt/workspace/data/jiangxu/ddvla-ppo/README.md`。
 
 **模型与数据（`scripts/setup/download_assets.sh`，存放于共享盘 `models/`、`data/`）：** OpenVLA 7B 基础权重 `openvla/openvla-7b`；原生 OpenVLA Spatial SFT `openvla/openvla-7b-finetuned-libero-spatial`（仅调试阶段作 Spatial 原生参照，不能作四 suite 的 E-1）；RLinf 文档所用 OFT Spatial SFT `Haozhan72/Openvla-oft-SFT-libero-spatial-traj1`（仅用于环境 B 冒烟）；LIBERO 四个 suite 演示 `openvla/modified_libero_rlds`（`libero_{spatial,object,goal,10}_no_noops`，约 10GB）。

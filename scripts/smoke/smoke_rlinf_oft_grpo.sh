@@ -13,7 +13,11 @@ LOG_DIR=$ROOT/runs/smoke_oft_grpo_$(date +%Y%m%d-%H%M%S)
 mkdir -p $LOG_DIR
 
 export EMBODIED_PATH=$ROOT/RLinf/examples/embodiment
-export MUJOCO_GL=egl PYOPENGL_PLATFORM=egl ROBOT_PLATFORM=LIBERO LIBERO_TYPE=standard
+# 渲染后端：本机 EGL 会在 glReadPixels 处间歇性 abort（见 docs/notes/backlog.md），默认用 CPU 渲染。
+# OSMesa 走 llvmpipe，默认每个上下文按核数开线程；64 个环境并发时限制线程数避免超额订阅。
+RENDER=${RENDER:-osmesa}
+export MUJOCO_GL=$RENDER PYOPENGL_PLATFORM=$RENDER ROBOT_PLATFORM=LIBERO LIBERO_TYPE=standard
+[ "$RENDER" = osmesa ] && export LP_NUM_THREADS=${LP_NUM_THREADS:-2}
 export PYTHONPATH=$ROOT/RLinf:$PYTHONPATH
 # env 子进程若因原生代码（MuJoCo/EGL）崩溃不会留下 Python traceback；打开 faulthandler 打印 C 栈
 export PYTHONFAULTHANDLER=1
