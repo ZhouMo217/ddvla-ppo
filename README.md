@@ -17,7 +17,11 @@ ddvla-ppo/                      # 本仓库（git）
 │   ├── setup/                  # 环境安装、系统库、模型与数据下载
 │   ├── smoke/                  # 冒烟测试
 │   ├── bench/                  # 性能基准（CPU 渲染吞吐）
+│   ├── diag/                   # 一次性诊断（权重同步比对、bf16 batch 一致性）
 │   └── launch/                 # 训练/评测一键入口
+│       ├── launch.sh           #   RLinf PPO（环境 B）：bash scripts/launch/launch.sh <config> [覆盖]
+│       ├── sft_libero4.sh      #   E-1/E0 四 suite SFT（环境 A）：bash scripts/launch/sft_libero4.sh <ddvla|oft_discrete>
+│       └── sft_finetune_entry.py  # SFT 入口：包装 DDVLA finetune.py（余弦开关、SwanLab、E-1 修补）
 │
 │   以下不进本仓库 git（见 .gitignore）：
 ├── RLinf/                      # 上游仓库（独立 git，固定 revision 见方案 §17）；环境 B .venv、环境 C .venv-openvla

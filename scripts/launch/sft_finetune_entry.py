@@ -1,6 +1,6 @@
 """Entry point for E-1 / E0 SFT: runs DDVLA's ``vla-scripts/finetune.py`` unchanged, with two additions.
 
-Environment A only (``third_party/DiscreteDiffusionVLA/.venv``), launched by ``scripts/sft/sft_libero4.sh``.
+Environment A only (``third_party/DiscreteDiffusionVLA/.venv``), launched by ``scripts/launch/sft_libero4.sh``.
 
 1. Optional cosine LR schedule. ``finetune.py`` builds its scheduler as
    ``MultiStepLR(optimizer, milestones=[num_steps_before_decay], gamma=0.1)`` (step decay, the official
@@ -96,7 +96,7 @@ def main() -> None:
     # (discrete diffusion off) fails at from_pretrained(config=model_config). Define the plain config first;
     # with discrete diffusion on, the branch overwrites it exactly as before.
     anchor = "    if cfg.use_discrete_diffusion:\n        processor.tokenizer.add_special_tokens({'mask_token': '<mask>'})\n"
-    assert src.count(anchor) == 1, "finetune.py changed: re-check the model_config patch in finetune_entry.py"
+    assert src.count(anchor) == 1, "finetune.py changed: re-check the model_config patch in sft_finetune_entry.py"
     src = src.replace(
         anchor, "    model_config = AutoConfig.from_pretrained(cfg.vla_path, trust_remote_code=True)\n" + anchor
     )

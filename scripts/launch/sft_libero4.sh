@@ -1,7 +1,7 @@
 #!/bin/bash
 # E-1 / E0 SFT on the four LIBERO suites combined (libero_4_task_suites_no_noops), environment A.
 #
-#   usage: bash scripts/sft/sft_libero4.sh <ddvla|oft_discrete> [extra finetune.py args...]
+#   usage: bash scripts/launch/sft_libero4.sh <ddvla|oft_discrete> [extra finetune.py args...]
 #
 #   ddvla         E0:  DDVLA discrete diffusion (actions randomly replaced by <mask>, CE on masked tokens)
 #   oft_discrete  E-1: OpenVLA-OFT discrete tokens, one parallel pass (action inputs zeroed, CE on all 56)
@@ -105,7 +105,7 @@ fi
 cat $RUN_DIR/versions.txt
 
 cd $DDVLA
-torchrun --standalone --nnodes 1 --nproc-per-node $NGPU $ROOT/scripts/sft/finetune_entry.py \
+torchrun --standalone --nnodes 1 --nproc-per-node $NGPU $ROOT/scripts/launch/sft_finetune_entry.py \
     --vla_path $BASE \
     --data_root_dir $ROOT/data/modified_libero_rlds \
     --dataset_name libero_4_task_suites_no_noops \
