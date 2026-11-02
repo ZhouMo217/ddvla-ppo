@@ -32,11 +32,12 @@ AutoConfig.from_pretrained(sys.argv[1], trust_remote_code=True)
 AutoProcessor.from_pretrained(sys.argv[1], trust_remote_code=True)
 " $MODEL
 
+# save_interval=-1：冒烟不保存 checkpoint（RLinf 只要 save_interval>0 就会在最后一步存一份约 57G 的完整权重与优化器状态）
 # 64 个并行环境 × 512 步 / chunk 8 = 4096 个决策样本；global batch 1024 可整除
 python examples/embodiment/train_embodied_agent.py \
     --config-path $EMBODIED_PATH/config --config-name libero_spatial_grpo_openvlaoft \
     runner.logger.log_path=$LOG_DIR \
-    runner.max_epochs=$EPOCHS runner.save_interval=1000 runner.val_check_interval=-1 \
+    runner.max_epochs=$EPOCHS runner.save_interval=-1 runner.val_check_interval=-1 \
     env.train.rollout_epoch=1 env.train.total_num_envs=64 \
     env.eval.total_num_envs=8 env.eval.video_cfg.save_video=False \
     actor.global_batch_size=1024 actor.micro_batch_size=32 \
