@@ -18,3 +18,8 @@ def register() -> None:
         from ddvla_ppo.sync_dump import install
 
         install()
+
+    if os.environ.get("DDVLA_EVAL_EPISODES_DIR"):
+        from ddvla_ppo.eval_episodes import install as install_episode_log
+
+        install_episode_log()

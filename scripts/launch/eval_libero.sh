@@ -1,0 +1,89 @@
+#!/bin/bash
+# LIBERO 标准协议评测（环境 B，经 RLinf）：每个 suite 10 任务 × 50 个初始状态 = 500 个 episode。
+#
+#   usage: bash scripts/launch/eval_libero.sh <checkpoint_dir> <ddvla|oft_discrete> [suite ...]
+#     suite: spatial object goal 10（默认四个都评）
+#
+#   ddvla         E0 / E1：<mask> 输入，K=NUM_STEPS（默认 2），按 TEMP 采样（默认 1.0，DDVLA 官方评测的做法）
+#   oft_discrete  E-1：动作位置输入置零，K=1，贪心（OpenVLA-OFT 离散 token 评测的做法）
+#
+# 环境变量：
+#   GPUS=all          物理 GPU 编号（如 4-7）或 all；RLinf 不看外部的 CUDA_VISIBLE_DEVICES，不要设它
+#   NUM_ENVS=96       并行环境数，须能被 GPU 数整除（CPU 渲染测得 96 进程吞吐最高）
+#   NUM_STEPS / TEMP  覆盖去噪轮数与采样温度（TEMP<=0 为贪心）
+#   RUN_NAME          默认 <checkpoint 名>-<分支>-<时间>
+#
+# 输出：runs/eval/<RUN_NAME>/<suite>/{run.log,episodes/*.jsonl}，汇总写 summary.json 并打印逐 suite、逐任务成功率。
+set -e
+CKPT=$(realpath ${1:?usage: eval_libero.sh <checkpoint_dir> <ddvla|oft_discrete> [suite ...]})
+BRANCH=${2:?usage: eval_libero.sh <checkpoint_dir> <ddvla|oft_discrete> [suite ...]}
+shift 2
+SUITES=${*:-spatial object goal 10}
+ROOT=/mnt/workspace/data/jiangxu/ddvla-ppo
+
+if [ -n "${CUDA_VISIBLE_DEVICES+x}" ]; then
+    echo "CUDA_VISIBLE_DEVICES is ignored by RLinf; choose GPUs with GPUS=<a-b|all> and unset CUDA_VISIBLE_DEVICES" >&2
+    exit 1
+fi
+case $BRANCH in
+    ddvla)        ACTION_INPUT=mask;  NUM_STEPS=${NUM_STEPS:-2}; TEMP=${TEMP:-1.0} ;;
+    oft_discrete) ACTION_INPUT=zeros; NUM_STEPS=${NUM_STEPS:-1}; TEMP=${TEMP:--1} ;;
+    *) echo "unknown branch $BRANCH (expected ddvla or oft_discrete)" >&2; exit 1 ;;
+esac
+[ -f $CKPT/config.json ] || { echo "no config.json in $CKPT" >&2; exit 1; }
+ls $CKPT/proprio_projector*checkpoint.pt > /dev/null 2>&1 || { echo "no proprio_projector*checkpoint.pt in $CKPT" >&2; exit 1; }
+
+export DDVLA_EVAL_GPUS=${GPUS:-all}
+NUM_ENVS=${NUM_ENVS:-96}
+RUN_NAME=${RUN_NAME:-$(basename $CKPT)-$BRANCH-$(date +%Y%m%d-%H%M%S)}
+OUT=$ROOT/runs/eval/$RUN_NAME
+mkdir -p $OUT
+
+source $ROOT/scripts/net_env.sh
+source $ROOT/RLinf/.venv/bin/activate
+export EMBODIED_PATH=$ROOT/RLinf/examples/embodiment
+export PYTHONPATH=$ROOT/src:$ROOT/RLinf:$PYTHONPATH
+export RLINF_EXT_MODULE=ddvla_ppo.rlinf_ext
+export ROBOT_PLATFORM=LIBERO LIBERO_TYPE=standard
+export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa LIBGL_ALWAYS_SOFTWARE=1
+export LP_NUM_THREADS=${LP_NUM_THREADS:-1} OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} MKL_NUM_THREADS=${MKL_NUM_THREADS:-1}
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONFAULTHANDLER=1
+
+{
+    echo "ddvla-ppo $(git -C $ROOT rev-parse HEAD)$(git -C $ROOT diff --quiet || echo ' (dirty)')"
+    echo "RLinf     $(git -C $ROOT/RLinf rev-parse HEAD)"
+    echo "checkpoint=$CKPT branch=$BRANCH action_input=$ACTION_INPUT num_steps=$NUM_STEPS temperature_eval=$TEMP"
+    echo "gpus=$DDVLA_EVAL_GPUS num_envs=$NUM_ENVS suites=$SUITES"
+} > $OUT/versions.txt
+cat $OUT/versions.txt
+
+cd $ROOT/RLinf
+for s in $SUITES; do
+    case $s in
+        spatial) SUITE=libero_spatial; MAX=256 ;;
+        object)  SUITE=libero_object;  MAX=320 ;;
+        goal)    SUITE=libero_goal;    MAX=320 ;;
+        10|long) SUITE=libero_10;      MAX=512 ;;
+        *) echo "unknown suite $s (expected spatial object goal 10)" >&2; exit 1 ;;
+    esac
+    D=$OUT/$SUITE
+    mkdir -p $D
+    echo "=== $SUITE (max_episode_steps=$MAX) -> $D"
+    DDVLA_EVAL_EPISODES_DIR=$D/episodes DDVLA_EVAL_SUITE=$SUITE \
+    python -m ddvla_ppo.eval_embodied \
+        --config-path $ROOT/configs --config-name eval_libero \
+        runner.logger.log_path=$D \
+        env.eval.task_suite_name=$SUITE \
+        env.eval.total_num_envs=$NUM_ENVS \
+        env.eval.max_episode_steps=$MAX \
+        env.eval.max_steps_per_rollout_epoch=$((6 * MAX)) \
+        rollout.model.model_path=$CKPT \
+        rollout.model.unnorm_key=${SUITE}_no_noops \
+        rollout.model.action_input=$ACTION_INPUT \
+        rollout.model.num_denoise_steps=$NUM_STEPS \
+        rollout.sampling_params.temperature_eval=$TEMP \
+        2>&1 | tee $D/run.log
+    [ ${PIPESTATUS[0]} -eq 0 ] || { echo "evaluation of $SUITE failed, see $D/run.log" >&2; exit 1; }
+done
+
+python -m ddvla_ppo.eval_summary $OUT | tee $OUT/summary.txt

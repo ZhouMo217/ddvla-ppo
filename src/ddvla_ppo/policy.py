@@ -266,7 +266,10 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         assert top_k <= 0 and top_p >= 1.0, f"top-k/top-p truncation is not supported, found top_k={top_k}, top_p={top_p}"
         inputs = self._prepare_inputs(env_obs)
         ctx = self._encode_context(**inputs)
-        # do_sample=False (RLinf eval with sampling off) decodes greedily; training rollouts must sample.
+        # do_sample=False (RLinf eval with temperature_eval <= 0) decodes greedily. RLinf still passes that
+        # non-positive temperature, so scale logits by 1 instead (argmax is unchanged, log-probs stay finite).
+        if not do_sample:
+            temperature = 1.0
         cfg = dataclasses.replace(self.decode_cfg, temperature=float(temperature), greedy=not do_sample)
         batch = inputs["input_ids"].shape[0]
         out = decode(self._logits_fn(ctx), batch, self.action_length, cfg, device=inputs["input_ids"].device)

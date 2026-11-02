@@ -1,0 +1,100 @@
+# LIBERO 标准协议评测（方案 §8.1）：一个 suite 的 10 任务 × 50 个官方初始状态 = 500 个 episode，每个初始状态恰好一次。
+# 由 scripts/launch/eval_libero.sh 调用，每次评一个 suite；suite、权重、分支相关参数都从那里覆盖。
+#
+# 与 RLinf 自带 OFT 评测配置（evaluations/libero/*_openvlaoft_eval.yaml）的不同，按 OFT/DDVLA 官方评测改：
+#   - 成功即结束（ignore_terminations: False），步数上限按方案 §12 的 dVLA-RL 值（Spatial 256 / Object 320 /
+#     Goal 320 / Long 512），训练与评测同一上限；OFT 论文用 220/280/300/520，数字不能逐位对照。
+#   - 开局等待 10 步、夹爪张开（num_steps_wait: 10, reset_gripper_open: True），即 LIBERO 的 dummy action；
+#     RLinf 默认 15 步。
+#   - 环境数 96（CPU 渲染测得 96 进程吞吐最高），auto_reset 轮流跑完 500 个初始状态。
+#   - 逐 episode 结果由 ddvla_ppo.eval_episodes 写到 <log_path>/episodes/*.jsonl。
+defaults:
+  - env/libero_spatial@env.eval
+  - model/openvla_oft@rollout.model
+  - override hydra/job_logging: stdout
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  searchpath:
+    - file://${oc.env:EMBODIED_PATH}/config/
+
+cluster:
+  num_nodes: 1
+  component_placement:
+    # Physical GPU ids or "all"; set by eval_libero.sh from GPUS (RLinf ignores an outer CUDA_VISIBLE_DEVICES).
+    env,rollout: ${oc.env:DDVLA_EVAL_GPUS,all}
+
+runner:
+  task_type: embodied_eval
+  logger:
+    log_path: "../results"
+    project_name: ddvla-ppo-eval
+    experiment_name: "eval_libero"
+    logger_backends: ["tensorboard"]
+  max_epochs: 1
+  max_steps: -1
+  only_eval: True
+  val_check_interval: -1
+  save_interval: -1
+  resume_dir: null
+  ckpt_path: null
+
+env:
+  group_name: "EnvGroup"
+  eval:
+    task_suite_name: libero_spatial
+    rollout_epoch: 1
+    total_num_envs: 96
+    group_size: 1
+    auto_reset: True
+    ignore_terminations: False
+    use_fixed_reset_state_ids: True
+    is_eval: True
+    max_episode_steps: 256
+    # Enough chunk steps for every env to run ceil(500 / 96) = 6 full-length episodes; envs whose share
+    # of initial states is used up idle until the end. Set by eval_libero.sh as 6 x max_episode_steps.
+    max_steps_per_rollout_epoch: 1536
+    num_steps_wait: 10
+    reset_gripper_open: True
+    skip_intermediate_renders: True
+    video_cfg:
+      save_video: False
+
+rollout:
+  sampling_params:
+    do_sample: True
+    temperature_train: 1.0
+    # > 0: sample at this temperature (DDVLA's own evaluation samples at 1.0); <= 0: greedy (OpenVLA-OFT).
+    temperature_eval: 1.0
+    top_k: -1
+    top_p: 1.0
+    repetition_penalty: 1.0
+    max_new_tokens: 56
+  group_name: "RolloutGroup"
+  generation_backend: "huggingface"
+  enable_offload: False
+  pipeline_stage_num: 1
+  model:
+    model_type: "ddvla"
+    model_path: ???
+    precision: "bf16"
+    mask_token_id: 32001
+    unnorm_key: libero_spatial_no_noops
+    action_dim: 7
+    num_action_chunks: 8
+    num_images_in_input: 2
+    use_proprio: True
+    max_prompt_length: 128
+    # SFT ran without random-crop augmentation (--image_aug False), so no 90% center crop at eval. RLinf's
+    # discrete OFT path ignores this flag anyway; the crop exists only under image_preprocess=ddvla.
+    center_crop: False
+    image_preprocess: rlinf
+    action_vocab_only: True
+    # E0: mask + K=2; E-1: zeros + K=1 (set by eval_libero.sh).
+    action_input: mask
+    num_denoise_steps: 2
+    add_value_head: False
+    is_lora: False
+    attn_implementation: "sdpa"
