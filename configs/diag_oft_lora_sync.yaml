@@ -48,7 +48,7 @@ algorithm:
   normalize_advantages: True
   recompute_logprobs: True  # DIAG
   kl_penalty: kl  # how to estimate kl divergence: kl or kl_penalty
-  group_size: 8
+  group_size: 4  # DIAG: 16 envs over 4 env workers = 4 per worker
 
   reward_type: action_level  # action_level or chunk_level
   logprob_type: token_level
