@@ -62,7 +62,7 @@ dVLA-RL 的论文骨干是 MM-ACT；本项目采用 OpenVLA 系 DDVLA，因此�
 |---|---|---|
 | 视觉语言底座 | OpenVLA 7B 系，具体 revision 随 checkpoint 固定 | 不从零预训练 |
 | 动作生成 | DDVLA 多步 masked decoding | 不能用普通自回归 OpenVLA 冒充离散扩散策略 |
-| 训练参数 | SFT：LoRA rank 32（all-linear）；RL：在 SFT 的 LoRA 上继续训练 + 新增 value head | 2026-11-02 定。SFT 沿用 DDVLA/OFT 官方配方（DDVLA `finetune.py` 只支持 LoRA）；E-1 与 E0、E1 与 E2 各自同一训练方式。RLinf 默认 `is_lora: False`（全量），配置时须显式开 LoRA。LoRA 不训练 embedding，`<mask>` 嵌入保持初始值；优化器状态和可训练参数需记录 |
+| 训练参数 | SFT：LoRA rank 32（all-linear）；RL：在 SFT 的 LoRA 上继续训练 + 新增 value head | 2026-11-02 定。SFT 沿用 DDVLA/OFT 官方配方（DDVLA `finetune.py` 只支持 LoRA）；E-1 与 E0 同一训练方式，E1 的 3 个 seed 同一训练方式。RLinf 默认 `is_lora: False`（全量），配置时须显式开 LoRA。LoRA 不训练 embedding，`<mask>` 嵌入保持初始值；优化器状态和可训练参数需记录 |
 | 观测 | 沿用选定 DDVLA checkpoint 的视角、本体状态和预处理 | 不为了接框架而静默删掉输入模态 |
 | chunk 长度 | 沿用 SFT checkpoint，预期以官方 8 步配方为起点 | 加载后核对实际值；不能只看文件名猜 |
 | 生成步数 | $K=2$，对齐 dVLA-RL 的 LIBERO 设置（其附录 C） | DDVLA 原生为 12；SFT 时 mask 比例随机采样，K=2 推理无需重训，但需先测 SFT 起点在 K=2 下的成功率并记录与 K=12 的差距 |

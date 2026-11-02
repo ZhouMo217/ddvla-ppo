@@ -15,13 +15,10 @@
 
 ## 2. 设计
 
-- **E1/E2 不改 loss**：用 `logprob_type: chunk_level` + `reward_type: chunk_level`。模型返回 `[B, 56]` 的逐位置 log-prob：
-  - E1：56 个位置都填（`recompute_logprobs` 全部轮次）；
-  - E2：只有最后一轮固定的位置有值，其余为 0（`steps=[K-1]`，只需 1 次前向）。
-  rollout 端的 `prev_logprobs` 用同一规则置 0，所以 RLinf 求和后正好是对应目标。规则由模型配置 `path_objective: full | last_step` 决定，rollout 和训练读同一个字段。
+- **不改 loss**：用 `logprob_type: chunk_level` + `reward_type: chunk_level`。模型返回 `[B, 56]` 的逐位置 log-prob（每个位置在其固定那一轮的 log-prob，`recompute_logprobs` 全部轮次），RLinf 先求和得到整条路径的 log-prob，再算一个 ratio。E2（只计最后一轮）已取消，不设 `path_objective` 开关。
 - **`forward_inputs`**：观测（`input_ids`、`attention_mask`、`pixel_values`、`proprio`）+ `action_tokens [B,56]` + `fixed_step [B,56]` + 采样时用的 `temperature [B]`。训练端从这里读温度，而不依赖 RLinf 传参（新类型收不到 `temperature`）。
 - **模型类**：继承 RLinf 的 `OpenVLAOFTForRLActionPrediction`，复用图像/文本预处理、左 padding、位置编号和 logits 切片约定，改三处：
-  1. 动作位置的输入嵌入改用 `<mask>` 或已固定 token 的嵌入（OFT 是置零）；
+  1. 动作位置的输入嵌入改用 `<mask>` 或已固定 token 的嵌入（OFT 是置零），与 DDVLA 推理（`modeling_prismatic.py:1120-1123`）和 SFT（`:605-615`）一致；
   2. rollout 调 `decoding.decode`，训练调 `decoding.recompute_logprobs`，`logits_fn` 支持 batch；
   3. value head 取第 1 轮（全 mask）前向中动作前一位的隐状态，与 OFT 取的位置相同、但来自全 mask 输入。
 - **proprio**：DDVLA 训练时用了 proprio（1 个投影 token），不加的话 E0 起点就不对，A/B 对拍也过不了。所以这一项要在适配器第一版里做，不能往后放。
