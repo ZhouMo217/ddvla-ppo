@@ -19,7 +19,11 @@ import argparse
 import json
 import multiprocessing as mp
 import os
+import sys
 import time
+# Each venv keeps its own LIBERO path config; ~/.libero may point at another venv's copy
+# when this interpreter is run without sourcing its activate script.
+os.environ.setdefault("LIBERO_CONFIG_PATH", os.path.join(sys.prefix, ".libero"))
 
 CAMERA_OBS = ("agentview_image", "robot0_eye_in_hand_image")
 CHUNK = 8

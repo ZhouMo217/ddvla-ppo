@@ -4,8 +4,8 @@
 
 ## P2 开始前（解码与重算）
 
-- [ ] **batch 版解码**：DDVLA `parallel_decode.py:89` 的 `.item()` 只支持 batch=1（DDVLA 官方评测本来就是单环境）。在我们自己的模块里重写成按样本向量化的版本，固定种子与原实现在 batch=1 上逐 token 对拍。
-- [ ] **采样支持集（做成配置开关，默认只在 256 个动作 bin 上采样）**：在我们自己的解码与重算函数里读同一个配置项（如 `action_vocab_only: bool`）；为 True 时 softmax 前把非动作 id 的 logits 置 −inf（与 RLinf OFT `openvla_oft_action_model.py` 的做法相同），为 False 时沿用 DDVLA 原行为（32000 个 id，非动作 id 压到边界 bin）。不改 DDVLA 仓库、不重训。两种设置都测 E0（K=2），在 E0 正式评测和第一个正式 PPO run 之前冻结；E0/E1/E2 必须同一设置。
+- [x] **batch 版解码**（已完成，见文末）：DDVLA `parallel_decode.py:89` 的 `.item()` 只支持 batch=1（DDVLA 官方评测本来就是单环境）。在我们自己的模块里重写成按样本向量化的版本，固定种子与原实现在 batch=1 上逐 token 对拍。
+- [x] **采样支持集（已做成 `DecodeConfig.action_vocab_only`，待 E0 权重后测两种设置的成功率再冻结）（做成配置开关，默认只在 256 个动作 bin 上采样）**：在我们自己的解码与重算函数里读同一个配置项（如 `action_vocab_only: bool`）；为 True 时 softmax 前把非动作 id 的 logits 置 −inf（与 RLinf OFT `openvla_oft_action_model.py` 的做法相同），为 False 时沿用 DDVLA 原行为（32000 个 id，非动作 id 压到边界 bin）。不改 DDVLA 仓库、不重训。两种设置都测 E0（K=2），在 E0 正式评测和第一个正式 PPO run 之前冻结；E0/E1/E2 必须同一设置。
 - [ ] **K=2 起点质量**：已定对齐 dVLA-RL 用 K=2。先在 Spatial 上测 SFT 起点在 K=2 与 K=12 下的成功率并记录差距。
 - [ ] **动作位置的输入嵌入**：RLinf OFT 的 `_build_embedding` 把动作位置嵌入置零（单次并行解码）；DDVLA 用 `<mask>`（id 32001）的嵌入和已解码 token 的嵌入。新模型要按 DDVLA 方式构造。
 
@@ -24,4 +24,7 @@
 
 ## 已完成
 
+- 2026-11-02 `src/ddvla_ppo/decoding.py`：batch 版解码（置信度 Gumbel-TopK + cosine，无 remask，采样范围开关）+ teacher-forced 重算。CPU 单测 40 项（`tests/test_decoding.py`）；GPU 上在真实 DDVLA 结构（openvla-7b 底座 + `<mask>` + 随机 proprio 投影器，未训练）检查通过（`scripts/smoke/ddvla_decode_check.py`）：fp32、K=12、全词表下与 DDVLA `predict_action` 内的原 `decode` 逐 token 一致（3 个种子）；K=2、仅动作 bin 下 rollout 与重算 log-prob 在 fp32 和 bf16 都逐位相等；batch=1 单次去噪前向 bf16 约 26 ms（H200）。
+- 2026-11-02 环境 A 依赖：Python 3.10 下 `tensorflow-metadata<=1.16` 要求 protobuf<4.21，wandb≥0.19 不支持 protobuf 3，固定 `wandb<0.19`（现为 0.18.7）。
+- 2026-11-02 LIBERO 配置：直接调用某个 venv 的 python 而不 source 其 activate 时，LIBERO 会读 `~/.libero`，它可能指向另一个 venv 的副本（本机指向环境 C）。项目脚本已在开头按 `sys.prefix` 设置 `LIBERO_CONFIG_PATH`。
 - 2026-11-02 解码规则定为：离散 mask 去噪 + 置信度 Gumbel-TopK + cosine 调度，K=2，不做二次重掩码、不用 token critic，采样只在动作 bin 上（方案 §3.1）。

@@ -13,8 +13,9 @@ uv pip install -e .
 # LIBERO 顶层 libero/ 没有 __init__.py，新式 editable 安装找不到它，需用 compat 模式
 uv pip install -e ../LIBERO --config-settings editable_mode=compat
 uv pip install -r experiments/robot/libero/libero_requirements.txt
-# tensorflow 2.15 要求 protobuf<5，未固定时 tensorflow-metadata 会解析到需要 protobuf>=5 的版本
-uv pip install numpy==1.26.0 packaging ninja "tensorflow-metadata==1.14.0"
+# Python 3.10 下 tensorflow-metadata<=1.16 要求 protobuf<4.21，未固定时会解析到需要 protobuf>=5 的版本；
+# protobuf 停在 3.20.x 后，wandb>=0.19 不再支持 protobuf 3，需固定 wandb<0.19
+uv pip install numpy==1.26.0 packaging ninja "tensorflow-metadata==1.14.0" "wandb<0.19"
 uv pip install "flash-attn==2.5.5" --no-build-isolation
 # 每个 venv 使用自己的 LIBERO 路径配置（放在共享盘，不用 ~/.libero）
 grep -q LIBERO_CONFIG_PATH .venv/bin/activate || printf '\nexport LIBERO_CONFIG_PATH="$VIRTUAL_ENV/.libero"\n' >> .venv/bin/activate

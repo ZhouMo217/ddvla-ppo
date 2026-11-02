@@ -4,7 +4,11 @@
 """
 
 import os
+import sys
 import time
+# Each venv keeps its own LIBERO path config; ~/.libero may point at another venv's copy
+# when this interpreter is run without sourcing its activate script.
+os.environ.setdefault("LIBERO_CONFIG_PATH", os.path.join(sys.prefix, ".libero"))
 
 import numpy as np
 from libero.libero import benchmark, get_libero_path
