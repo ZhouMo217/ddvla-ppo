@@ -1,7 +1,7 @@
 # 基于 OpenVLA 与 RLinf 的离散扩散 VLA PPO 后训练：项目规划与实验方案
 
 > 制定日期：2026-10-29。  
-> 更新：加入原生 OpenVLA + SFT 基线，补充“最后一步生成项 PPO”的直观解释；2026-10-30 增加运行环境（§4.3），范围改为四 suite 联合训练、沿用 LIBERO 标准评测协议（§3.2、§8、§9）；2026-11-02 E-1 改为 OpenVLA-OFT 离散 token 版（§7.0），PPO 超参数对齐 dVLA-RL（§12）。  
+> 更新：加入原生 OpenVLA + SFT 基线，补充去噪路径的直观解释；2026-10-30 增加运行环境（§4.3），范围改为四 suite 联合训练、沿用 LIBERO 标准评测协议（§3.2、§8、§9）；2026-11-02 E-1 改为 OpenVLA-OFT 离散 token 版（§7.0），PPO 超参数对齐 dVLA-RL（§12），取消 E2 消融（§7.3）。  
 > 项目目标：完成一个可复现、可评测、能清楚解释技术细节的机器人强化学习工程项目。  
 > 技术路线：**OpenVLA 底座 → DDVLA 离散动作生成 → 借鉴 dVLA-RL 的去噪路径 PPO → RLinf 训练与评测**。  
 > 范围约定（2026-10-30 更新）：**正式实验在 LIBERO 四个 suite（Spatial、Object、Goal、Long/`libero_10`，共 40 个任务）上联合训练一个模型，按 suite 分别评测**；调试阶段只用 `libero_spatial`（先其中 1—2 个任务）。  
@@ -9,17 +9,16 @@
 
 ## 1. 先回答：到底跑几组实验？
 
-完整版本跑 **4 组设置，共 6 次 PPO 训练**。优先完成前三组，最后一步消融列为可选补充：
+跑 **3 组设置，共 3 次 PPO 训练**（2026-11-02 取消原可选的 E2“仅最后一步生成项”消融）：
 
 | 编号 | 实验组 | 正式训练 seed | PPO 训练次数 | 回答的问题 |
 |---|---|---|---:|---|
 | E-1 | OpenVLA-OFT（离散 token 一次并行解码）+ 四 suite 联合 SFT，不做 RL | 单独 1 个 SFT checkpoint | 0 | 同样输入与动作表示下，一次并行解码表现如何？ |
 | E0 | 同一个 DDVLA SFT checkpoint，不做 RL | 无新增训练 seed | 0 | 模型原本能做到什么程度？ |
 | E1 | DDVLA + 完整去噪路径 token 生成项 + PPO | 42、123、2026 | 3 | 加入 PPO 后是否改善任务成功率？ |
-| E2（可选） | 同一 DDVLA + 仅最后一步生成项 + PPO | 42、123、2026 | 3 | 计入完整去噪路径与最后一步近似有何差异？ |
-| **完整版本合计** | **4 组设置** | **两组 PPO 各 3 个 seed** | **6** | **原生方案参照 + RL 效果对照 + 一个方法消融** |
+| **合计** | **3 组设置** | **E1 的 3 个 seed** | **3** | **解码方式对照 + RL 效果对照** |
 
-42、123、2026 是 PPO 训练随机种子，不是 3 个不同 SFT checkpoint。**E0/E1/E2 共享一个 DDVLA SFT 起点；E-1 使用单独的 OpenVLA-OFT SFT checkpoint。**两条 SFT 分支尽量从同一 OpenVLA 基础权重出发、使用同一套演示数据，不能再称“所有组共享同一 SFT checkpoint”。
+42、123、2026 是 PPO 训练随机种子，不是 3 个不同 SFT checkpoint。**E0/E1 共享一个 DDVLA SFT 起点；E-1 使用单独的 OpenVLA-OFT SFT checkpoint。**两条 SFT 分支尽量从同一 OpenVLA 基础权重出发、使用同一套演示数据，不能再称“所有组共享同一 SFT checkpoint”。
 
 另外单独计算：
 
@@ -27,7 +26,7 @@
 - **短程调试：最多 2 次 pilot。**验证概率、奖励、critic 和吞吐，不作为正式结果。
 - **可选推理消融：0 次训练。**正式训练结束后，对 checkpoint 改生成步数做评测；属于额外评测，不能混入主表。
 
-优先交付 **E-1 + E0 + E1：3 组设置、3 次正式 PPO 训练**。这条主线可以展示“一次并行解码 SFT → 多步离散去噪 SFT → 离散去噪路径 PPO”三种方案的实际表现。E2 用来理解内部路径更新的作用，不是项目能否成立的硬门槛。
+交付 **E-1 + E0 + E1：3 组设置、3 次正式 PPO 训练**，展示“一次并行解码 SFT → 多步离散去噪 SFT → 离散去噪路径 PPO”三种方案的实际表现。
 
 不安排 GRPO、mask 代理奖励、chunk 分叉、RoboTwin、连续 FM 模型、MM-ACT 跨骨干对照，也不做大规模超参数网格搜索。
 
@@ -133,7 +132,7 @@ DDVLA 官方实现的包名同为 `openvla-oft`，固定 `torch==2.2.0` 并依�
 | 环境 | 路径 | 用途 | 安装方式 |
 |---|---|---|---|
 | A：DDVLA 官方参考 | `third_party/DiscreteDiffusionVLA/.venv`（Python 3.10） | P0/P1：复现官方 Spatial 评测、DDVLA SFT（E0）；作为模型输出与 log-prob 的对齐基准 | 按 DDVLA `SETUP.md` 与 `LIBERO.md`：`pip install -e DiscreteDiffusionVLA`、`pip install -e LIBERO`、`libero_requirements.txt`、`numpy==1.26.0`、`flash-attn==2.5.5` |
-| B：RLinf + DDVLA | `RLinf/.venv` | P2—P5：模型适配、rollout/重算、PPO（E1/E2） | `bash requirements/install.sh embodied --model openvla-oft --env libero`，再以 `uv pip install -e --no-deps` 用本地 DDVLA 替换其中的 `openvla-oft` |
+| B：RLinf + DDVLA | `RLinf/.venv` | P2—P4：模型适配、rollout/重算、PPO（E1） | `bash requirements/install.sh embodied --model openvla-oft --env libero`，再以 `uv pip install -e --no-deps` 用本地 DDVLA 替换其中的 `openvla-oft` |
 | C：原生 OpenVLA | `RLinf/.venv-openvla` | 备用：E-1 已改为 OFT（§7.0），在环境 B 中训练评测；C 仅在需要原生 OpenVLA 参照时使用 | `bash requirements/install.sh embodied --model openvla --env libero --venv .venv-openvla` |
 
 - 环境 A 是“与模型侧独立评测输出一致”这条验收的基准。环境 B 中同一 checkpoint、同一观测的动作与 log-prob 要与 A 比对；不一致时先排查依赖版本差异，再查适配代码。
@@ -276,7 +275,7 @@ PPO 可用有限 horizon 的 rollout 加 bootstrap 更新，不要求每次优�
 
 ### 7.1 E0：离散扩散 DDVLA + SFT
 
-固定 DDVLA SFT checkpoint、解码步数 $K_*$、温度、调度、相机、本体状态、动作归一化和控制参数。评测后保存逐 episode 结果，作为 E1/E2 共享的起点。
+固定 DDVLA SFT checkpoint、解码步数 $K_*$、温度、调度、相机、本体状态、动作归一化和控制参数。评测后保存逐 episode 结果，作为 E1 共享的起点。
 
 E0 没有“3 个 PPO seed”。可以重复随机推理测采样方差，但不能把同一 SFT checkpoint 复制三遍，冒充三个独立训练结果。
 
@@ -286,56 +285,23 @@ E0 没有“3 个 PPO seed”。可以重复随机推理测采样方差，但不
 
 核心问题：在指定总交互预算内，四 suite 标准评测的成功率有没有改善，改善是否跨多个 suite、任务和 seed 出现？
 
-### 7.3 E2：仅最后一步生成项，可选消融
+### 7.3 E2（已取消）
 
-这里的“最后一步”是**生成一段动作时，模型内部的最后一轮去噪**，不是 episode 最后一刻，也不是 chunk 里的最后一个物理动作。
-
-下面用 6 个动作 token、4 轮去噪举例。`M` 表示未知位置，字母表示已生成的 token；为方便说明，示例不包含重新 mask：
-
-```text
-初始输入   [M, M, M, M, M, M]
-第 1 轮    [a, M, c, M, M, M]   新生成位置：1、3，log-prob 合计 l1
-第 2 轮    [a, b, c, M, e, M]   新生成位置：2、5，log-prob 合计 l2
-第 3 轮    [a, b, c, d, e, M]   新生成位置：4，   log-prob 合计 l3
-第 4 轮    [a, b, c, d, e, f]   新生成位置：6，   log-prob 合计 l4
-最终执行   把 [a,b,c,d,e,f] 解码为动作，再与环境交互
-```
-
-E1 以 $l_1+l_2+l_3+l_4$ 构造新旧比；E2 只以 $l_4$ 构造新旧比。**两者都做四轮生成、执行完整动作并收集环境奖励**，不同的只是 PPO 目标使用了哪些生成项。由于参数共享，E2 的更新也可能间接改变其他轮次的预测；不能说它只修改最后一个物理动作。
-
-它的作用是做一个诊断对照：省略前面生成项，实际会带来什么变化。它不是另一套独立的 PPO 算法，也没有预先保证其效果一定更差。
-
-与 E1 使用完全相同的 $K_*$ 步 rollout，但更新只计最后一步实际生成位置：
-
-$$
-\tilde\ell_\theta^{\rm last}(\tau,o)
-=\sum_{j\in M_1}\log p_\theta(x_j^0\mid x^1,o).
-$$
-
-E2 **不是**把采样改成一步，也不是随机 mask 最终动作重算 CE。只是从相同多步路径中丢弃此前生成项。实现时固定 mask 规则，使最后一步有有效位置，并报告每步有效 token 数。
-
-按本项目实际设置（chunk 8 × 7 维 = 56 个 token，$K_*=2$，cosine 调度），第 1 轮固定 17 个位置、第 2 轮固定 39 个：E1 的路径 log-prob 累加全部 56 项，E2 只累加第 2 轮的 39 项。dVLA-RL 图 3 的 trajectory-level 与 last-step 对比也是在 2 步和 4 步去噪下做的。
-
-E2 是本项目定义的消融；无官方代码时，不宣称与原论文所有 last-step 实现细节完全一致。
-
-只有 $K_*>1$ 且前面轮次确有生成项时，这个消融才有意义。若 $K_*=1$，E1/E2 目标相同，不再重复训练 E2。
-
-解释边界：E1 与 E2 不仅改变所用内部步骤，也改变参与更新的 token 数和梯度尺度。因此结果只能说明这两种具体目标的经验差异，不能单靠该表证明所有收益都来自“更准确的信用分配”。记录有效 token 数、梯度范数和 clipping 统计，不静默给某组单独调优。
+原计划的 E2 是“与 E1 相同的多步 rollout，但 PPO 只计最后一轮去噪的生成项”的消融。2026-11-02 决定不做。dVLA-RL 图 3 已在 LIBERO-Spatial/Object 上做过 trajectory-level 与 last-step 的对比，本项目不再重复。
 
 ### 7.4 必须固定的条件
 
-下表的严格同设置要求针对 E1/E2。E-1 与 E0 的 SFT 方案比较按第 7.0 节对齐可共享条件，保留并披露原生架构差异。
+下表的严格同设置要求针对 E1 的 3 个 seed。E-1 与 E0 的 SFT 方案比较按第 7.0 节对齐可共享条件，保留并披露原生架构差异。
 
 | 维度 | 公平性要求 |
 |---|---|
 | 初始化 | 同一 SFT 权重、tokenizer、LoRA 起点、value 初始化规则 |
 | rollout | 同样的任务集、reset 分布、温度、调度、$K_*$、chunk 执行方式 |
-| 预算 | E1/E2 同一物理环境步数预算，评测与调试成本另列 |
+| 预算 | 3 个 seed 同一物理环境步数预算，评测与调试成本另列 |
 | 更新 | 同学习率、update epochs、batch 设置、value loss、正则规则 |
 | checkpoint 选择 | 同样的验证频率与选取规则 |
 | 测试 | 同一组初始状态与推理随机种子，不用于调参 |
 
-E2 与 E1 训练后访问到的状态自然会不同，这属于策略变化的结果，不可能也不需要强制得到完全相同的 rollout 数据。
 
 ## 8. 数据、验证与测试：沿用 LIBERO 标准协议
 
@@ -345,17 +311,15 @@ E2 与 E1 训练后访问到的状态自然会不同，这属于策略变化的�
 
 已知局限，需在报告中写明：PPO 训练与测试使用同一批 50 个初始状态，测试不是初始状态持出评测；SFT 演示数据来历也无法完全审计。因此结论是“同一标准协议下的成功率变化”，不宣称 OOD 或零泄漏泛化。
 
-固定每个 (suite, task, 初始状态) 的推理随机种子，所有方法共用同一份评测配置。主表的 E-1 在环境 C、E0/E1/E2 在环境 B 评测，二者共享 RLinf LIBERO 封装、`rlinf-libero` 与 mujoco 版本（§4.3）。
+固定每个 (suite, task, 初始状态) 的推理随机种子，所有方法共用同一份评测配置。主表的 E-1 在环境 C、E0/E1 在环境 B 评测，二者共享 RLinf LIBERO 封装、`rlinf-libero` 与 mujoco 版本（§4.3）。
 
 ### 8.2 最终测试量
 
-完整版本含 E-1/E0 各 1 个 checkpoint，加 E1/E2 各 3 个 checkpoint：
+E-1/E0 各 1 个 checkpoint，加 E1 的 3 个 checkpoint：
 
 $$
-N_{\rm final\ eval}=(1+1+3+3)\times2000=16{,}000\text{ episodes}.
+N_{\rm final\ eval}=(1+1+3)\times2000=10{,}000\text{ episodes}.
 $$
-
-优先版本 E-1 + E0 + E1：$(1+1+3)\times2000=10{,}000$ episodes。
 
 逐 suite 每任务 50 次试验；若差异小，优先增加每个初始状态的独立随机推理重复，并保留“同状态重复”的分组结构，不把重复同一个确定性执行当作新独立样本。
 
@@ -366,7 +330,7 @@ $$
 - 主表使用**预先约定的固定 checkpoint**：每个 run 达到冻结的环境步数预算时的最后一个 checkpoint，不按测试成绩挑选。
 - 训练中只做轻量监控评测（每任务前 5 个初始状态，四 suite 共 200 episodes），用于观察曲线和发现退化，不用于选模型；监控结果单独标注。
 - $K_*$、超参数只在调试阶段（LIBERO-Spatial）用监控评测确定，正式实验前冻结。
-- 主表按 suite 分列成功率与四 suite 平均；E1/E2 的 mean ± std 来自 3 个 PPO 训练 seed，E-1/E0 各单 checkpoint，不伪造 SFT 训练方差。
+- 主表按 suite 分列成功率与四 suite 平均；E1 的 mean ± std 来自 3 个 PPO 训练 seed，E-1/E0 各单 checkpoint，不伪造 SFT 训练方差。
 - 保存逐 suite、逐 task、逐初始状态、逐采样种子的结果，给出原始成功数/总数。
 
 ## 9. 每个实验跑多久：先给环境预算，不猜 GPU 天数
@@ -378,9 +342,7 @@ $$
 | 阶段 | 数量 | 每次上限 | 总量 |
 |---|---:|---:|---:|
 | pilot（LIBERO-Spatial 1—2 个任务） | 最多 2 次 | 20,000 物理环境步 | 最多 40,000 |
-| 最小正式版 E1（四 suite 联合） | 3 次 | 2,000,000 物理环境步 | 6,000,000 |
-| 推荐版额外 E2 | 3 次 | 2,000,000 物理环境步 | 6,000,000 |
-| **推荐版正式训练合计** | **6 次** | **2,000,000 / run** | **12,000,000** |
+| **正式 E1（四 suite 联合）** | **3 次** | **2,000,000 物理环境步** | **6,000,000** |
 
 这些是**起步预算，不是“200 万步一定收敛”的承诺**。在 pilot 后按吞吐和学习信号统一调整单 run 预算，正式实验启动前冻结。不要只给效果较差的某一组额外训练到追上为止。
 
@@ -392,12 +354,12 @@ $$
 
 以每 400,000 环境步做一次监控评测、每次 200 episodes 为例，一个 2,000,000 步 run 有 5 次：
 
-- 推荐版训练中监控：$6\times5\times200=6{,}000$ episodes；
-- E-1/E0 初始标准评测各 2,000，共 4,000 episodes（E0 结果供 E1/E2 共享）；
-- 完整版最终测试中 E1/E2 共 $6\times2000=12{,}000$ episodes；
-- 完整版本合计约 **22,000 episodes**；优先版本约 $3\times5\times200+4{,}000+3\times2{,}000=13{,}000$ episodes。
+- 训练中监控：$3\times5\times200=3{,}000$ episodes；
+- E-1/E0 初始标准评测各 2,000，共 4,000 episodes（E0 结果供 E1 共享）；
+- E1 最终测试 $3\times2000=6{,}000$ episodes；
+- 合计约 **13,000 episodes**。
 
-不含 pilot、$K$ 校准、SFT 训练中验证和可选推理消融。若 episode 平均实际执行 $\bar H$ 个物理步，环境工作量约为 $22{,}000\bar H$；LIBERO-10 episode 明显更长。原生 OpenVLA 与 DDVLA 的决策频率和生成开销可能不同，还要分别测模型推理时间。评测是不可忽略的成本。
+不含 pilot、$K$ 校准、SFT 训练中验证和可选推理消融。若 episode 平均实际执行 $\bar H$ 个物理步，环境工作量约为 $13{,}000\bar H$；LIBERO-10 episode 明显更长。原生 OpenVLA 与 DDVLA 的决策频率和生成开销可能不同，还要分别测模型推理时间。评测是不可忽略的成本。
 
 ### 9.3 如何从 pilot 估算 GPU-hours
 
@@ -424,12 +386,11 @@ $$
 | P2：概率与数据接口 | 路径记录、teacher-forced 重算、value 接口 | ratio 一致性、mask、padding、末端状态测试通过 | 模型适配器及单元测试 |
 | P3：PPO 小闭环 | 1—2 个任务上短程 rollout/update/save/resume | 参数确实更新，采样/学习同步正确；无持续数值异常 | pilot 日志与成本报告 |
 | P4：主实验 | 固定四 suite 共 40 任务的联合配置，完成 E1 | 3 个 seed，按预算与 §8 评测协议完成 | 主结果、曲线、成本表 |
-| P5：方法消融（可选） | 预算允许再完成 E2 | 除生成项范围外条件一致 | 3 个 seed 的消融表 |
 | P6：整理 | 统一 test、挑选有代表性的成功/失败视频、写报告 | 结果可追踪至配置和 checkpoint | README、实验报告、演示材料 |
 
 阶段以验收推进，不以“第几周必须成功”为依据。SFT checkpoint 的可用性和生成重算的兼容性是前期最大不确定项。
 
-正式运行顺序建议：**先准备 E-1/E0，再完成 E1/42、E1/123、E1/2026；预算允许时追加 E2 的三个 run**。如果早期正式 run 暴露必须修改算法或配置的错误，修复后按新冻结版本重跑受影响实验，旧 run 只保留为开发记录。
+正式运行顺序建议：**先准备 E-1/E0，再完成 E1/42、E1/123、E1/2026**。如果早期正式 run 暴露必须修改算法或配置的错误，修复后按新冻结版本重跑受影响实验，旧 run 只保留为开发记录。
 
 ## 11. 关键测试：小成本排除大问题
 
@@ -483,7 +444,7 @@ $$
 
 只允许最多两轮预先记录的 pilot 配方尝试，不做自动大网格。正式配置冻结后，3 个 seed 都用同一份参数。
 
-如果 DDVLA SFT 已接近满分，优先确认评测有没有饱和；可以在正式 RL 前预先定义少演示 SFT 设置。此时 E-1/E0 使用同一演示子集，E1/E2 共享 E0 起点，并如实记录“低数据起点”，不人为破坏 baseline。
+如果 DDVLA SFT 已接近满分，优先确认评测有没有饱和；可以在正式 RL 前预先定义少演示 SFT 设置。此时 E-1/E0 使用同一演示子集，E1 共享 E0 起点，并如实记录“低数据起点”，不人为破坏 baseline。
 
 ## 13. 可选实验：优先不新增训练
 
@@ -495,7 +456,7 @@ $$
 
 ### O2：更多独立评测
 
-如果 E1/E0 或 E1/E2 差异小，优先增加测试可靠性，再考虑新增算法组。重复随机推理的随机种子与训练 seed 分开记录。
+如果 E1/E0 差异小，优先增加测试可靠性，再考虑新增算法组。重复随机推理的随机种子与训练 seed 分开记录。
 
 ### 暂不安排的训练消融
 
@@ -510,14 +471,13 @@ $$
 | E-1：OpenVLA-OFT（离散 token）+ SFT | 独立 SFT 指纹，待填 | 0 | 单 SFT checkpoint，报告成功数/总数 | 方案参照，不作 RL 增益 | SFT/评测分列 | 待填 |
 | E0：DDVLA + SFT | 待填 | 0 | 单 SFT checkpoint，报告成功数/总数 | — | SFT/评测分列 | 待填 |
 | E1：Path PPO | 同 E0 | 2,000,000 / seed，或冻结后的预算 | 待填 | 待填 | 待填 | 待填 |
-| E2：Last-step PPO（可选） | 同 E0 | 同 E1 | 待填 | 待填 | 待填 | 待填 |
 
-当前表格只是模板，没有实测结果。E1/E2 报告 3 个 PPO seed 的 mean ± std，E-1/E0 各为单 SFT checkpoint。`提升百分点` 与 `相对提升百分比` 不混用。另附相机数、本体状态、预测/执行 chunk 长度、决策频率、SFT 样本曝光量与 GPU-hours 的配方表，限制跨模型结果的归因。
+当前表格只是模板，没有实测结果。E1 报告 3 个 PPO seed 的 mean ± std，E-1/E0 各为单 SFT checkpoint。`提升百分点` 与 `相对提升百分比` 不混用。另附相机数、本体状态、预测/执行 chunk 长度、决策频率、SFT 样本曝光量与 GPU-hours 的配方表，限制跨模型结果的归因。
 
 ### 14.2 三张必要图
 
-1. **监控评测 SR vs 累计物理环境步数（按 suite 分面）：**E1/E2 的 3 个 seed 曲线与平均趋势，E0 水平线；E-1 可作注明配方不同的参考线。
-2. **逐 suite、逐任务测试对照：**40 个任务的 E-1/E0/E1 成功数或成功率，预算允许再加 E2，暴露提升集中在哪些 suite 和任务。
+1. **监控评测 SR vs 累计物理环境步数（按 suite 分面）：**E1 的 3 个 seed 曲线与平均趋势，E0 水平线；E-1 可作注明配方不同的参考线。
+2. **逐 suite、逐任务测试对照：**40 个任务的 E-1/E0/E1 成功数或成功率，暴露提升集中在哪些 suite 和任务。
 3. **训练健康与成本：**ratio 分位数、clip fraction、value 指标、rollout/update 耗时。可用一个多面板图，不追求花哨。
 
 ### 14.3 工程目录
@@ -531,7 +491,7 @@ ddvla-ppo/
 │   ├── register.py          # RLinf 扩展注册
 │   ├── policy.py            # rollout / forward 适配
 │   ├── decoding.py          # 轨迹与生成位置记录
-│   ├── objectives.py        # path 与 last-step 目标
+│   ├── objectives.py        # 路径目标与 PPO 相关辅助
 │   └── value.py             # 观测价值头
 ├── configs/                 # 固定的 suite 和实验组设置
 ├── tests/                   # 概率、时间、奖励、保存恢复检查
@@ -565,7 +525,7 @@ ddvla-ppo/
 
 完成实验后，再追加真实数字：
 
-> 建立 OpenVLA-OFT SFT、DDVLA SFT 与 DDVLA PPO 在 LIBERO 四 suite 上的对照；在固定 DDVLA SFT 起点及交互预算下，完成 3 个 PPO 训练 seed 的实验，suite 测试成功率由 X 提升至 Y，并报告 GPU-hours 与推理延迟。若完成 E2，再描述去噪步骤目标消融。
+> 建立 OpenVLA-OFT SFT、DDVLA SFT 与 DDVLA PPO 在 LIBERO 四 suite 上的对照；在固定 DDVLA SFT 起点及交互预算下，完成 3 个 PPO 训练 seed 的实验，suite 测试成功率由 X 提升至 Y，并报告 GPU-hours 与推理延迟。
 
 X、Y 和成本必须来自最终记录。若实验没有改善，写实现与诊断结论，不编造效果，不称“首个”，不称完全复现 dVLA-RL。
 
@@ -591,4 +551,4 @@ X、Y 和成本必须来自最终记录。若实验没有改善，写实现与�
 
 仍未被本计划视为已完成的事项：兼容 DDVLA checkpoint 的可用性与复现成功率、初始状态实际数量与划分、K=4 的实际质量、RLinf 数据维度接入、可用 GPU 时段、端到端吞吐和总 GPU-hours。
 
-本项目优先交付范围是：**LIBERO 四 suite 联合训练（调试用 Spatial）、两条 SFT 分支、三组设置、三次 PPO 训练；可选追加最后一步目标消融，扩展为四组设置、六次 PPO 训练。**
+本项目优先交付范围是：**LIBERO 四 suite 联合训练（调试用 Spatial）、两条 SFT 分支、三组设置、三次 PPO 训练。**
