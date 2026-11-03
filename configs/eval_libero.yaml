@@ -59,6 +59,11 @@ env:
     num_steps_wait: 10
     reset_gripper_open: True
     skip_intermediate_renders: True
+    init_params:
+      # Envs whose share of initial states is used up keep stepping (unreset) until max_steps_per_rollout_epoch;
+      # past robosuite's horizon (1000) they raise 'executing action in terminated episode'. Episode length is
+      # bounded by max_episode_steps instead, so robosuite's own done flag is not needed.
+      ignore_done: True
     video_cfg:
       save_video: False
 
