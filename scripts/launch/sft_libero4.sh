@@ -73,7 +73,7 @@ export SWANLAB_LOG_DIR=$RUN_DIR/swanlog
 export HF_MODULES_CACHE=$RUN_DIR/hf_modules
 
 # Do in one process what finetune.py's main rank does at startup (DDVLA's model code into the base dir,
-# auto_map in config.json), then import the dynamic module once. Otherwise all torchrun ranks copy the
+# auto_map in config.json), then import every dynamic module (config, model, processor) once. Otherwise all torchrun ranks copy the
 # same file into the module cache at the same time and one can import a half-written copy.
 cp $DDVLA/prismatic/extern/hf/{modeling,configuration,processing}_prismatic.py $BASE/
 python - "$BASE" <<'PY'
@@ -85,7 +85,9 @@ c = json.load(open(p))
 c["auto_map"] = {"AutoConfig": "configuration_prismatic.OpenVLAConfig",
                  "AutoModelForVision2Seq": "modeling_prismatic.OpenVLAForActionPrediction"}
 json.dump(c, open(p, "w"), indent=2)
-get_class_from_dynamic_module("modeling_prismatic.OpenVLAForActionPrediction", base)
+for ref in ("configuration_prismatic.OpenVLAConfig", "modeling_prismatic.OpenVLAForActionPrediction",
+            "processing_prismatic.PrismaticImageProcessor", "processing_prismatic.PrismaticProcessor"):
+    get_class_from_dynamic_module(ref, base)
 print("base model dir prepared:", base)
 PY
 
