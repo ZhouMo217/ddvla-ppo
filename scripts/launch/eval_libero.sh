@@ -11,6 +11,11 @@
 #   GPUS=all          物理 GPU 编号（如 4-7）或 all；RLinf 不看外部的 CUDA_VISIBLE_DEVICES，不要设它
 #   NUM_ENVS=96       并行环境数，须能被 GPU 数整除（CPU 渲染测得 96 进程吞吐最高）
 #   NUM_STEPS / TEMP  覆盖去噪轮数与采样温度（TEMP<=0 为贪心）
+#   VOCAB=bins        bins：只在 256 个动作 bin 上采样（action_vocab_only=True）；full：全词表（DDVLA 原行为）
+#   CHOICE_TEMP=1.0   位置选择的 Gumbel 噪声强度（DDVLA 为 1.0；0 = 按置信度确定性地选位置）
+#
+# 每次评测让 RLinf 在自己的临时目录里起本地 Ray（不连本机已有的集群），结束时只清理它，
+# 所以可以同时跑多组（各用不同的 GPUS）。RLinf 默认的 address="auto" 会连上本机任意已有集群。
 #   RUN_NAME          默认 <checkpoint 名>-<分支>-<时间>
 #
 # 输出：runs/eval/<RUN_NAME>/<suite>/{run.log,episodes/*.jsonl}，汇总写 summary.json 并打印逐 suite、逐任务成功率。
@@ -30,6 +35,12 @@ case $BRANCH in
     oft_discrete) ACTION_INPUT=zeros; NUM_STEPS=${NUM_STEPS:-1}; TEMP=${TEMP:--1} ;;
     *) echo "unknown branch $BRANCH (expected ddvla or oft_discrete)" >&2; exit 1 ;;
 esac
+case ${VOCAB:-bins} in
+    bins) VOCAB_ONLY=True ;;
+    full) VOCAB_ONLY=False ;;
+    *) echo "unknown VOCAB=$VOCAB (expected bins or full)" >&2; exit 1 ;;
+esac
+CHOICE_TEMP=${CHOICE_TEMP:-1.0}
 [ -f $CKPT/config.json ] || { echo "no config.json in $CKPT" >&2; exit 1; }
 ls $CKPT/proprio_projector*checkpoint.pt > /dev/null 2>&1 || { echo "no proprio_projector*checkpoint.pt in $CKPT" >&2; exit 1; }
 
@@ -53,9 +64,19 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONFAULTHANDLER=1
     echo "ddvla-ppo $(git -C $ROOT rev-parse HEAD)$(git -C $ROOT diff --quiet || echo ' (dirty)')"
     echo "RLinf     $(git -C $ROOT/RLinf rev-parse HEAD)"
     echo "checkpoint=$CKPT branch=$BRANCH action_input=$ACTION_INPUT num_steps=$NUM_STEPS temperature_eval=$TEMP"
+    echo "vocab=${VOCAB:-bins} action_vocab_only=$VOCAB_ONLY choice_temperature=$CHOICE_TEMP"
     echo "gpus=$DDVLA_EVAL_GPUS num_envs=$NUM_ENVS suites=$SUITES"
 } > $OUT/versions.txt
 cat $OUT/versions.txt
+
+# Private Ray cluster for this run (see ddvla_ppo.eval_embodied): RLinf starts a local Ray in this temp dir
+# instead of attaching to whatever cluster already runs on the machine. Short path: Ray's unix socket paths
+# must stay under 107 chars. On exit, kill only processes started from this dir (never `ray stop`).
+RAY_TMP=$(mktemp -d /tmp/rayev_XXXXXX)
+export DDVLA_RAY_TMPDIR=$RAY_TMP
+cleanup_ray() { pkill -TERM -f -- "$RAY_TMP" 2>/dev/null || true; sleep 3; pkill -9 -f -- "$RAY_TMP" 2>/dev/null || true; }
+trap cleanup_ray EXIT
+echo "private ray temp_dir=$RAY_TMP" | tee -a $OUT/versions.txt
 
 cd $ROOT/RLinf
 for s in $SUITES; do
@@ -82,6 +103,8 @@ for s in $SUITES; do
         rollout.model.action_input=$ACTION_INPUT \
         rollout.model.num_denoise_steps=$NUM_STEPS \
         rollout.sampling_params.temperature_eval=$TEMP \
+        rollout.model.action_vocab_only=$VOCAB_ONLY \
+        +rollout.model.choice_temperature=$CHOICE_TEMP \
         2>&1 | tee $D/run.log
     [ ${PIPESTATUS[0]} -eq 0 ] || { echo "evaluation of $SUITE failed, see $D/run.log" >&2; exit 1; }
 done
