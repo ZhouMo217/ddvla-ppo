@@ -24,6 +24,11 @@ def register() -> None:
 
         install_episode_log()
 
+    if os.environ.get("DDVLA_SUITE_LIMITS") == "1":
+        from ddvla_ppo.libero_suites import install_suite_limits
+
+        install_suite_limits()
+
     if os.environ.get("DDVLA_FAST_SETTLE") == "1":
         from ddvla_ppo.libero_speed import install as install_fast_settle
 

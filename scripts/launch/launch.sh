@@ -42,6 +42,9 @@ export LP_NUM_THREADS=${LP_NUM_THREADS:-1} OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 # Models and LIBERO assets are on the shared disk; do not touch the network at run time.
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 export PYTHONFAULTHANDLER=1
+# Per-suite episode limits for joint training (ddvla_ppo.libero_suites); inert unless the env config sets
+# max_episode_steps_by_suite. Faster resets as in evaluation (docs/notes/eval_speed.md); FAST_SCHED is eval-only.
+export DDVLA_SUITE_LIMITS=1 DDVLA_FAST_SETTLE=${FAST_SETTLE:-1}
 
 cd $ROOT/RLinf
 python -m ddvla_ppo.train_embodied \

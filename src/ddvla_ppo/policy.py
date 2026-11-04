@@ -89,6 +89,7 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         proprio_dim: int = 8,
         image_preprocess: str = "rlinf",
         action_input: str = "mask",
+        unnorm_by_task: bool = False,
     ) -> None:
         super().__init__(config, action_dim, num_action_chunks, add_value_head, max_prompt_length)
         self.proprio_projector = ProprioProjector(llm_dim=self.llm_dim, proprio_dim=proprio_dim) if use_proprio else None
@@ -101,6 +102,8 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         self._image_preprocess = image_preprocess
         assert action_input in ("mask", "zeros"), f"expected action_input 'mask' or 'zeros', found {action_input!r}"
         self._action_input = action_input
+        # Joint multi-suite training: pick each sample's normalization statistics by its task's suite.
+        self._unnorm_by_task = unnorm_by_task
         self.decode_cfg: Optional[DecodeConfig] = None
 
     def setup_config_and_processor(self, model_config, input_processor):
@@ -169,7 +172,9 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         if self.proprio_projector is not None:
             states = env_obs["states"]
             states = states.cpu().numpy() if torch.is_tensor(states) else np.asarray(states)
-            proprio = normalize_proprio(states, self.norm_stats[self.unnorm_key]["proprio"])
+            proprio = np.empty_like(states, dtype=np.float64)
+            for key, idx in self._group_by_unnorm_key(env_obs["task_descriptions"]):
+                proprio[idx] = normalize_proprio(states[idx], self.norm_stats[key]["proprio"])
             prepared["proprio"] = torch.as_tensor(proprio, dtype=torch.float32, device=device)
         return prepared
 
@@ -240,12 +245,27 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
 
         return logits_fn
 
-    def _tokens_to_env_actions(self, tokens: torch.Tensor) -> torch.Tensor:
+    def _group_by_unnorm_key(self, task_descriptions) -> list[tuple[str, np.ndarray]]:
+        """``(unnorm_key, sample indices)`` groups: one group with ``unnorm_key`` unless ``unnorm_by_task``."""
+        n = len(task_descriptions)
+        if not self._unnorm_by_task:
+            return [(self.unnorm_key, np.arange(n))]
+        from ddvla_ppo.libero_suites import suite_of_instruction
+
+        keys = np.array([f"{suite_of_instruction(t)}_no_noops" for t in task_descriptions])
+        return [(k, np.flatnonzero(keys == k)) for k in dict.fromkeys(keys)]
+
+    def _tokens_to_env_actions(self, tokens: torch.Tensor, task_descriptions=None) -> torch.Tensor:
         """``[B, 56]`` action token ids to ``[B, chunks, dim]`` LIBERO actions."""
         discretized = self.vocab_size - tokens.cpu().numpy()
         discretized = np.clip(discretized - 1, a_min=0, a_max=self.bin_centers.shape[0] - 1)
-        normalized = self.bin_centers[discretized].reshape(-1, self.action_dim)
-        actions = self._unnormalize_actions(normalized, self.unnorm_key)
+        normalized = self.bin_centers[discretized].reshape(len(tokens), -1, self.action_dim)
+        actions = np.empty_like(normalized)
+        groups = self._group_by_unnorm_key(task_descriptions if task_descriptions is not None else [None] * len(tokens))
+        for key, idx in groups:
+            actions[idx] = self._unnormalize_actions(normalized[idx].reshape(-1, self.action_dim), key).reshape(
+                len(idx), -1, self.action_dim
+            )
         actions = to_libero_gripper(actions)
         return torch.as_tensor(actions.reshape(-1, self.num_action_chunks, self.action_dim), dtype=torch.float32)
 
@@ -286,7 +306,7 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
             temperature=torch.full((batch,), float(temperature), dtype=torch.float32, device=out.tokens.device),
         )
         result = {"prev_logprobs": out.logprobs, "prev_values": values, "forward_inputs": forward_inputs}
-        return self._tokens_to_env_actions(out.tokens), result
+        return self._tokens_to_env_actions(out.tokens, env_obs["task_descriptions"]), result
 
     # ------------------------------------------------------------------- train
 
@@ -369,6 +389,7 @@ def build_ddvla(cfg: DictConfig, torch_dtype=torch.bfloat16) -> DDVLAForRLAction
         num_denoise_steps=cfg.get("num_denoise_steps", 2),
         action_vocab_only=cfg.get("action_vocab_only", True),
         choice_temperature=cfg.get("choice_temperature", 1.0),
+        unnorm_by_task=cfg.get("unnorm_by_task", False),
         use_proprio=cfg.get("use_proprio", True),
         proprio_dim=cfg.get("proprio_dim", 8),
         image_preprocess=cfg.get("image_preprocess", "rlinf"),

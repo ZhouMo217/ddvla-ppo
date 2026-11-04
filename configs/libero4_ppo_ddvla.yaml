@@ -1,0 +1,189 @@
+# E1：DDVLA 路径 PPO，LIBERO 四 suite 联合（方案 §7、§12；对照见 docs/notes/e1_ppo_plan.md）。
+# 起点 E0 50k；K=2、只在动作 bin 上采样（docs/notes/eval_matrix_e0.md）。超参数对齐 dVLA-RL 附录 C。
+#
+# 四 suite 联合：环境用 RLinf 的 libero_130（全部任务合一），task_id_filter 选出我们的 40 个任务；
+# 每个 suite 的步数上限由 ddvla_ppo.libero_suites 按任务截断（launch.sh 设 DDVLA_SUITE_LIMITS=1）；
+# 策略按任务描述逐样本选 <suite>_no_noops 统计量做 proprio 归一化与动作反归一化（unnorm_by_task）。
+#
+# 规模（待冒烟后定）：64 环境 / 8 卡，每个 rollout worker 8 个环境 → micro_batch_size 8（bf16 一致性要求两者相等）。
+# 一轮 rollout 每环境一个 episode，最多 512 步 = 64 个决策，共最多 4096 个决策，按 global_batch_size 512 切成 8 个
+# mini-batch、PPO epoch 1。dVLA-RL 的“每步 512 条 rollout”是轨迹还是决策尚待核对原文。
+defaults:
+  - env/libero_130@env.train
+  - env/libero_130@env.eval
+  - model/openvla_oft@actor.model
+  - hybrid_engines/fsdp@actor.fsdp_config
+  - weight_syncer/patch_syncer@weight_syncer
+  - override hydra/job_logging: stdout
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  searchpath:
+    - file://${oc.env:EMBODIED_PATH}/config/
+
+cluster:
+  num_nodes: 1
+  # Physical GPU ids (RLinf ignores an outer CUDA_VISIBLE_DEVICES). All 8 GPUs given to this project 2026-11-04.
+  component_placement:
+    actor,env,rollout: 0-7
+
+runner:
+  task_type: embodied
+  logger:
+    log_path: "../results"
+    project_name: ddvla-ppo
+    experiment_name: "libero4_ppo_ddvla"
+    logger_backends: ["tensorboard", "swanlab"]
+  # Set from the budget (方案 §9.1: 2M physical env steps per run) once the smoke run measures steps/epoch.
+  max_epochs: 2
+  max_steps: -1
+  only_eval: False
+  val_check_interval: -1
+  # Smoke runs must not save; set e.g. 20 for the real run.
+  save_interval: -1
+  resume_dir: null
+  ckpt_path: null
+
+algorithm:
+  normalize_advantages: True
+  kl_penalty: kl
+  group_size: 1
+  # One decision = one 8-step chunk: rewards are summed within the chunk and discounted per chunk, and
+  # the 56 per-token log-probs are summed into one path log-prob before the ratio (方案 §5.3, §5.5).
+  reward_type: chunk_level
+  logprob_type: chunk_level
+  entropy_type: chunk_level
+  adv_type: gae
+  loss_type: actor_critic
+  loss_agg_func: "token-mean"
+  # No bootstrap at true termination (success); bootstrap only on truncation.
+  bootstrap_type: standard
+  kl_beta: 0.0
+  entropy_bonus: 0
+  clip_ratio_high: 0.2
+  clip_ratio_low: 0.2
+  # dVLA-RL: symmetric clip only. RLinf's embodied actor defaults clip_ratio_c to 3.0 (dual clip) when the key
+  # is absent, so set it explicitly; null disables dual clip in compute_ppo_actor_loss.
+  clip_ratio_c: null
+  update_epoch: 1
+  value_clip: 0.2
+  huber_delta: 10.0
+  gamma: 0.99
+  gae_lambda: 0.95
+
+env:
+  group_name: "EnvGroup"
+  train:
+    total_num_envs: 64
+    rollout_epoch: 1
+    group_size: ${algorithm.group_size}
+    # Our 40 tasks inside libero_130 (ddvla_ppo.libero_suites.LIBERO_130_TASK_IDS): random initial states
+    # uniform over the 2000 (task, state) pairs, i.e. uniform over tasks.
+    task_id_filter: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+                     20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129]
+    use_ordered_reset_state_ids: False
+    # dVLA-RL limits per suite; max_episode_steps must be the largest (checked by ddvla_ppo.libero_suites).
+    max_episode_steps: 512
+    max_episode_steps_by_suite: {libero_spatial: 256, libero_object: 320, libero_goal: 320, libero_10: 512}
+    max_steps_per_rollout_epoch: 512
+    auto_reset: False
+    ignore_terminations: False
+    use_rel_reward: True
+    reward_coef: 1.0
+    num_steps_wait: 10
+    reset_gripper_open: True
+    skip_intermediate_renders: True
+    video_cfg:
+      save_video: False
+  eval:
+    # Unused (val_check_interval -1): evaluation runs separately with scripts/launch/eval_libero.sh.
+    total_num_envs: 8
+    task_id_filter: [0]
+    max_episode_steps: 256
+    max_steps_per_rollout_epoch: 256
+    auto_reset: False
+    ignore_terminations: False
+    is_eval: True
+    skip_intermediate_renders: True
+    video_cfg:
+      save_video: False
+
+rollout:
+  sampling_params:
+    do_sample: True
+    temperature_train: 1.0
+    temperature_eval: 1.0
+    top_k: -1
+    top_p: 1.0
+    repetition_penalty: 1.0
+    max_new_tokens: 56
+  group_name: "RolloutGroup"
+  generation_backend: "huggingface"
+  enable_offload: True
+  pipeline_stage_num: 1
+  model:
+    model_path: ${actor.model.model_path}
+    precision: ${actor.model.precision}
+
+actor:
+  group_name: "ActorGroup"
+  training_backend: "fsdp"
+  # Must equal the rollout forward batch (total_num_envs / rollout workers / pipeline stages = 64 / 8 / 1):
+  # bf16 results depend on the GEMM batch size once LoRA B != 0 (approx_kl 0.22 vs exactly 0 in the pilot).
+  micro_batch_size: 8
+  global_batch_size: 512
+  seed: 1234
+  enable_offload: True
+
+  model:
+    model_type: "ddvla"
+    model_path: "/mnt/workspace/data/jiangxu/ddvla-ppo/runs/sft/E0-ddvla-libero4-20261103-1435/E0-ddvla-libero4-20261103-1435--50000_chkpt"
+    precision: "bf16"
+    mask_token_id: 32001
+    # Required by the OFT base class; per-sample keys come from the task (unnorm_by_task).
+    unnorm_key: libero_spatial_no_noops
+    unnorm_by_task: True
+    num_images_in_input: 2
+    use_proprio: True
+    max_prompt_length: 128
+    # SFT ran with --image_aug False: no center crop (same as evaluation).
+    center_crop: False
+    num_denoise_steps: 2
+    action_vocab_only: True
+    image_preprocess: rlinf
+    add_value_head: True
+    value_type: chunk_level
+    is_lora: True
+    lora_rank: 32
+    lora_path: null
+
+  optim:
+    lr: 3.0e-5
+    value_lr: 2.0e-3
+    adam_beta1: 0.9
+    adam_beta2: 0.95
+    adam_eps: 1.0e-08
+    weight_decay: 0.01
+    clip_grad: 1.0
+    # dVLA-RL: 50 critic-only steps (optimizer steps) before actor updates.
+    critic_warmup_steps: 50
+
+  fsdp_config:
+    strategy: "fsdp"
+    gradient_checkpointing: True
+    mixed_precision:
+      param_dtype: ${actor.model.precision}
+      reduce_dtype: ${actor.model.precision}
+      buffer_dtype: ${actor.model.precision}
+    # RLinf adds these only for its built-in OpenVLA types.
+    wrap_policy:
+      transformer_layer_cls_to_wrap: ["LlamaDecoderLayer"]
+      module_classes_to_wrap: ["VisionTransformer", "PrismaticProjector", "ProprioProjector"]
+
+reward:
+  use_reward_model: False
+
+critic:
+  use_critic_model: False
