@@ -9,10 +9,17 @@
 #
 # 环境变量：
 #   GPUS=all          物理 GPU 编号（如 4-7）或 all；RLinf 不看外部的 CUDA_VISIBLE_DEVICES，不要设它
-#   NUM_ENVS=96       并行环境数，须能被 GPU 数整除（CPU 渲染测得 96 进程吞吐最高）
+#   NUM_ENVS=96       并行环境数，须能被 GPU 数×PIPE_STAGES 整除（4 卡实测 96 比 192 快）
+#   提速开关默认全开：4 卡 spatial 评测循环 15:00 → 4:09，成功率在噪声内（2026-11-04，见 docs/notes/eval_speed.md）；
+#   设 FAST_SETTLE=0 FAST_SCHED=0 HARD_RESET=True PIPE_STAGES=1 可回到 RLinf 原始行为
 #   NUM_STEPS / TEMP  覆盖去噪轮数与采样温度（TEMP<=0 为贪心）
 #   VOCAB=bins        bins：只在 256 个动作 bin 上采样（action_vocab_only=True）；full：全词表（DDVLA 原行为）
 #   CHOICE_TEMP=1.0   位置选择的 Gumbel 噪声强度（DDVLA 为 1.0；0 = 按置信度确定性地选位置）
+#   TIMING=1          逐 chunk 计时写到 <suite>/timing/（python -m ddvla_ppo.eval_timing <dir> 汇总）
+#   FAST_SETTLE=1     1：开局等待步不渲染（只渲染最后一步，物理与返回观测不变）
+#   FAST_SCHED=1      1：重置时优先给同任务的初始状态（免重建环境）；整组环境跑完后跳过仿真与推理
+#   PIPE_STAGES=2     >1：每个 env worker 的环境分成几批，仿真一批时推理另一批（rollout.pipeline_stage_num）
+#   HARD_RESET=False  False：robosuite 软重置（不重建仿真与渲染器；初始状态随后由 set_init_state 整体覆盖）
 #
 # 每次评测让 RLinf 在自己的临时目录里起本地 Ray（不连本机已有的集群），结束时只清理它，
 # 所以可以同时跑多组（各用不同的 GPUS）。RLinf 默认的 address="auto" 会连上本机任意已有集群。
@@ -59,12 +66,18 @@ export ROBOT_PLATFORM=LIBERO LIBERO_TYPE=standard
 export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa LIBGL_ALWAYS_SOFTWARE=1
 export LP_NUM_THREADS=${LP_NUM_THREADS:-1} OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} MKL_NUM_THREADS=${MKL_NUM_THREADS:-1}
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONFAULTHANDLER=1
+export DDVLA_FAST_SETTLE=${FAST_SETTLE:-1} DDVLA_EVAL_FAST_SCHED=${FAST_SCHED:-1}
+# Loop length in episodes of max length per env. Each env runs ~ceil(500/NUM_ENVS) episodes, but whichever env
+# finishes first takes the next state, so the worst case is about one more. With FAST_SCHED the idle tail costs
+# almost nothing, so be generous there; without it every extra chunk is simulated and rendered.
+if [ "${FAST_SCHED:-1}" = 1 ]; then LOOP_EPISODES=$(( (500 + NUM_ENVS - 1) / NUM_ENVS + 2 )); else LOOP_EPISODES=6; fi
 
 {
     echo "ddvla-ppo $(git -C $ROOT rev-parse HEAD)$(git -C $ROOT diff --quiet || echo ' (dirty)')"
     echo "RLinf     $(git -C $ROOT/RLinf rev-parse HEAD)"
     echo "checkpoint=$CKPT branch=$BRANCH action_input=$ACTION_INPUT num_steps=$NUM_STEPS temperature_eval=$TEMP"
     echo "vocab=${VOCAB:-bins} action_vocab_only=$VOCAB_ONLY choice_temperature=$CHOICE_TEMP"
+    echo "fast_settle=${FAST_SETTLE:-1} fast_sched=${FAST_SCHED:-1} hard_reset=${HARD_RESET:-False} pipe_stages=${PIPE_STAGES:-2}"
     echo "gpus=$DDVLA_EVAL_GPUS num_envs=$NUM_ENVS suites=$SUITES"
 } > $OUT/versions.txt
 cat $OUT/versions.txt
@@ -90,6 +103,7 @@ for s in $SUITES; do
     D=$OUT/$SUITE
     mkdir -p $D
     echo "=== $SUITE (max_episode_steps=$MAX) -> $D"
+    [ -n "$TIMING" ] && export DDVLA_EVAL_TIMING_DIR=$D/timing
     DDVLA_EVAL_EPISODES_DIR=$D/episodes DDVLA_EVAL_SUITE=$SUITE \
     python -m ddvla_ppo.eval_embodied \
         --config-path $ROOT/configs --config-name eval_libero \
@@ -97,7 +111,8 @@ for s in $SUITES; do
         env.eval.task_suite_name=$SUITE \
         env.eval.total_num_envs=$NUM_ENVS \
         env.eval.max_episode_steps=$MAX \
-        env.eval.max_steps_per_rollout_epoch=$((6 * MAX)) \
+        env.eval.max_steps_per_rollout_epoch=$((LOOP_EPISODES * MAX)) \
+        rollout.pipeline_stage_num=${PIPE_STAGES:-2} \
         rollout.model.model_path=$CKPT \
         rollout.model.unnorm_key=${SUITE}_no_noops \
         rollout.model.action_input=$ACTION_INPUT \
@@ -105,6 +120,7 @@ for s in $SUITES; do
         rollout.sampling_params.temperature_eval=$TEMP \
         rollout.model.action_vocab_only=$VOCAB_ONLY \
         +rollout.model.choice_temperature=$CHOICE_TEMP \
+        +env.eval.init_params.hard_reset=${HARD_RESET:-False} \
         2>&1 | tee $D/run.log
     [ ${PIPESTATUS[0]} -eq 0 ] || { echo "evaluation of $SUITE failed, see $D/run.log" >&2; exit 1; }
 done

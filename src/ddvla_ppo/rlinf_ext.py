@@ -23,3 +23,18 @@ def register() -> None:
         from ddvla_ppo.eval_episodes import install as install_episode_log
 
         install_episode_log()
+
+    if os.environ.get("DDVLA_FAST_SETTLE") == "1":
+        from ddvla_ppo.libero_speed import install as install_fast_settle
+
+        install_fast_settle()
+
+    if os.environ.get("DDVLA_EVAL_FAST_SCHED") == "1":
+        from ddvla_ppo.libero_speed import install_eval_sched
+
+        install_eval_sched()
+
+    if os.environ.get("DDVLA_EVAL_TIMING_DIR"):
+        from ddvla_ppo.eval_timing import install as install_timing
+
+        install_timing()
