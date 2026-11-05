@@ -18,6 +18,7 @@
 #   PPO_CKPT=<.../checkpoints/global_step_N/actor/model_state_dict/full_weights.pt>
 #                     评 PPO checkpoint：<checkpoint_dir> 仍给 SFT 起点（E0），按训练时的 LoRA 结构与 value head
 #                     搭模型后载入这份完整权重（RLinf runner.ckpt_path）
+#   PPO_LORA_RANK=32  训练时的 LoRA rank；全参数训练的 checkpoint 设 0
 #   TIMING=1          逐 chunk 计时写到 <suite>/timing/（python -m ddvla_ppo.eval_timing <dir> 汇总）
 #   FAST_SETTLE=1     1：开局等待步不渲染（只渲染最后一步，物理与返回观测不变）
 #   FAST_SCHED=1      1：重置时优先给同任务的初始状态（免重建环境）；整组环境跑完后跳过仿真与推理
@@ -55,8 +56,15 @@ PPO_FLAGS=""
 if [ -n "$PPO_CKPT" ]; then
     PPO_CKPT=$(realpath $PPO_CKPT)
     [ -f "$PPO_CKPT" ] || { echo "PPO_CKPT not found: $PPO_CKPT" >&2; exit 1; }
-    # Must match configs/libero4_ppo_ddvla.yaml (actor.model) so the state dict keys line up.
-    PPO_FLAGS="runner.ckpt_path=$PPO_CKPT rollout.model.is_lora=True ++rollout.model.lora_rank=32 ++rollout.model.lora_path=null rollout.model.add_value_head=True ++rollout.model.value_type=chunk_level"
+    # Must match the training config's actor.model so the state dict keys line up (strict load_state_dict):
+    # PPO_LORA_RANK=32 for the LoRA runs (libero4 / libero10), 0 for full-parameter runs (libero_spatial).
+    PPO_LORA_RANK=${PPO_LORA_RANK:-32}
+    if [ "$PPO_LORA_RANK" = 0 ]; then
+        LORA_FLAGS="rollout.model.is_lora=False"
+    else
+        LORA_FLAGS="rollout.model.is_lora=True ++rollout.model.lora_rank=$PPO_LORA_RANK ++rollout.model.lora_path=null"
+    fi
+    PPO_FLAGS="runner.ckpt_path=$PPO_CKPT $LORA_FLAGS rollout.model.add_value_head=True ++rollout.model.value_type=chunk_level"
 fi
 [ -f $CKPT/config.json ] || { echo "no config.json in $CKPT" >&2; exit 1; }
 ls $CKPT/proprio_projector*checkpoint.pt > /dev/null 2>&1 || { echo "no proprio_projector*checkpoint.pt in $CKPT" >&2; exit 1; }
@@ -87,7 +95,7 @@ if [ "${FAST_SCHED:-1}" = 1 ]; then LOOP_EPISODES=$(( (500 + NUM_ENVS - 1) / NUM
     echo "RLinf     $(git -C $ROOT/RLinf rev-parse HEAD)"
     echo "checkpoint=$CKPT branch=$BRANCH action_input=$ACTION_INPUT num_steps=$NUM_STEPS temperature_eval=$TEMP"
     echo "vocab=${VOCAB:-bins} action_vocab_only=$VOCAB_ONLY choice_temperature=$CHOICE_TEMP"
-    echo "ppo_ckpt=${PPO_CKPT:-none}"
+    echo "ppo_ckpt=${PPO_CKPT:-none} ppo_lora_rank=${PPO_LORA_RANK:-n/a}"
     echo "fast_settle=${FAST_SETTLE:-1} fast_sched=${FAST_SCHED:-1} hard_reset=${HARD_RESET:-False} pipe_stages=${PIPE_STAGES:-2}"
     echo "gpus=$DDVLA_EVAL_GPUS num_envs=$NUM_ENVS suites=$SUITES"
 } > $OUT/versions.txt

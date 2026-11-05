@@ -27,7 +27,7 @@ runner:
   logger:
     log_path: "../results"
     project_name: ddvla-ppo
-    experiment_name: "spatial_ppo_ddvla_full_lr5e-6"
+    experiment_name: "spatial_ppo_ddvla_e0-5k_full_lr5e-6"
     logger_backends: ["tensorboard", "swanlab"]
   # Set from the budget (方案 §9.1: 2M physical env steps per run) once the smoke run measures steps/epoch.
   max_epochs: 2
@@ -135,7 +135,8 @@ actor:
 
   model:
     model_type: "ddvla"
-    model_path: "/mnt/workspace/data/jiangxu/ddvla-ppo/runs/sft/E0-ddvla-libero4-20261103-1435/E0-ddvla-libero4-20261103-1435--50000_chkpt"
+    # RL start = E0 5k (Spatial 83.6%, runs/eval/E0-sweep-spatial-5k; user 2026-11-05: "83.6 够跑 RL", rest of sweep cancelled).
+    model_path: "/mnt/workspace/data/jiangxu/ddvla-ppo/runs/sft/E0-ddvla-libero4-20261103-1435/E0-ddvla-libero4-20261103-1435--5000_chkpt"
     precision: "bf16"
     mask_token_id: 32001
     # Required by the OFT base class; per-sample keys come from the task (unnorm_by_task).
@@ -164,8 +165,10 @@ actor:
     adam_eps: 1.0e-08
     weight_decay: 0.01
     clip_grad: 1.0
-    # Counted in optimizer steps. dVLA-RL uses 50; at 4 updates per training step that would be 12+ steps, so
-    # 16 (= 4 training steps) as in the LIBERO-10 fix.
+    # Counted in OPTIMIZER steps, not training steps (fsdp_model_manager.optimizer_steps; the actor is frozen and
+    # approx_kl is trivially 0 meanwhile). dVLA-RL's 50 cost the LIBERO-10 run 6+ of 12 training steps at
+    # 8 updates/step; here 16 = 4 training steps at 4 updates/step. Smoke runs override it to 0 so the
+    # zero-update KL check is made after a real actor update and weight sync.
     critic_warmup_steps: 16
 
   fsdp_config:
