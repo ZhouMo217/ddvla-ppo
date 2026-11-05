@@ -174,16 +174,19 @@ actor:
     adam_eps: 1.0e-08
     weight_decay: 0.01
     clip_grad: 1.0
-    # Counted in OPTIMIZER steps, not training steps (fsdp_model_manager.optimizer_steps; the actor is frozen and
-    # approx_kl is trivially 0 meanwhile). dVLA-RL's 50 cost the LIBERO-10 run 6+ of 12 training steps at
-    # 8 updates/step; here 16 = 4 training steps at 4 updates/step. Smoke runs override it to 0 so the
-    # zero-update KL check is made after a real actor update and weight sync.
-    critic_warmup_steps: 16
-    # Linear lr warm-up over the first 16 actor updates (counted from the end of the critic warm-up, when RLinf
-    # rebuilds optimizer and scheduler). Adam's first update moves every parameter by exactly lr (m/sqrt(v) = sign(g)):
-    # in the smoke ONE update at 5e-6 gave |ratio-1| 0.52 on the next mini-batch, vs 0.15 one step later.
+    # Two warm-ups, counted in DIFFERENT units by RLinf (2026-11-05 smokes):
+    # - critic_warmup_steps counts OPTIMIZER steps (fsdp_model_manager.optimizer_steps); the actor is frozen meanwhile
+    #   and approx_kl is trivially 0. 0 here, as in RLinf's official pi0 spatial PPO: with detach_critic_input an
+    #   untrained value no longer pushes the backbone, it only makes the first advantages noisier
+    #   (value ~ 0 -> discounted return minus batch mean).
+    # - lr_warmup_steps counts TRAINING steps: the scheduler steps once per training step
+    #   (embodied_fsdp_actor_worker.py:695) with factor step/warmup, so training step 1 runs at lr 0 for the actor AND
+    #   the value head (a rollout-only step), step 2 at 2.5e-6, full lr from step 3. Why warm up at all: Adam's first
+    #   update moves every parameter by exactly lr (m/sqrt(v) = sign(g)); in the smokes ONE update at 5e-6 gave
+    #   |ratio-1| 0.46-0.52 on the next mini-batch vs 0.15 one training step later.
+    critic_warmup_steps: 0
     lr_scheduler: constant
-    lr_warmup_steps: 16
+    lr_warmup_steps: 2
 
   fsdp_config:
     strategy: "fsdp"
