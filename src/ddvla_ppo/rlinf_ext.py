@@ -53,6 +53,11 @@ def register() -> None:
 
         install_eval_sched()
 
+    if os.environ.get("DDVLA_EVAL_MMAP_LOAD") == "1":
+        from ddvla_ppo.mmap_load import install as install_mmap_load
+
+        install_mmap_load()
+
     if os.environ.get("DDVLA_EVAL_TIMING_DIR"):
         from ddvla_ppo.eval_timing import install as install_timing
 

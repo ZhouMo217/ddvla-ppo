@@ -104,6 +104,9 @@ cat $OUT/versions.txt
 # Private Ray cluster for this run (see ddvla_ppo.eval_embodied): RLinf starts a local Ray in this temp dir
 # instead of attaching to whatever cluster already runs on the machine. Short path: Ray's unix socket paths
 # must stay under 107 chars. On exit, kill only processes started from this dir (never `ray stop`).
+# Workers mmap runner.ckpt_path instead of each holding a full copy (src/ddvla_ppo/mmap_load.py): a 30 GB fp32
+# PPO checkpoint x 8 workers next to a running training ran the host out of RAM on 2026-11-05.
+export DDVLA_EVAL_MMAP_LOAD=1
 RAY_TMP=$(mktemp -d /tmp/rayev_XXXXXX)
 export DDVLA_RAY_TMPDIR=$RAY_TMP
 cleanup_ray() { pkill -TERM -f -- "$RAY_TMP" 2>/dev/null || true; sleep 3; pkill -9 -f -- "$RAY_TMP" 2>/dev/null || true; }
