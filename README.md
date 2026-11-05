@@ -9,7 +9,7 @@ ddvla-ppo/                      # 本仓库（git）
 ├── README.md                   # 本文件：目录索引与环境使用说明
 ├── docs/
 │   ├── OpenVLA离散扩散-PPO项目规划与实验方案.md
-│   └── notes/                  # ddvla_decoding_notes.md（解码代码阅读）、backlog.md（待办备忘录）
+│   └── notes/                  # ddvla_decoding_notes.md（解码代码阅读）、backlog.md（待办备忘录）、roadmap.md（路线与决策记录，先读这个）
 ├── src/ddvla_ppo/              # 本项目模型适配器、解码、目标函数；经 RLINF_EXT_MODULE 注册进 RLinf
 ├── configs/                    # 本项目 Hydra 配置（pilot、E0/E1/E2），继承 RLinf 的 env/model 默认配置
 ├── scripts/

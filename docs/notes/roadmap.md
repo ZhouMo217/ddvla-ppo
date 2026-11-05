@@ -1,0 +1,68 @@
+# 路线与决策记录
+
+方案文档（`docs/OpenVLA离散扩散-PPO项目规划与实验方案.md`）写的是最初计划；之后实际做了什么、为什么改，都记在这里。
+每条决策写日期和“谁定的”（用户 / 助手自定），助手自定的条目用户可以随时推翻。新决策加在对应小节末尾，不要改旧条目，作废的条目标“已作废”。
+
+## 1. 已完成的结果（截至 2026-11-05）
+
+| 实验 | 结果 | 记录 |
+|---|---|---|
+| E-1 SFT（OFT 离散并行解码，四 suite 联合，5 万步） | 四 suite 平均 95.2% | `eval_matrix_e0.md` |
+| E0 SFT（DDVLA，四 suite 联合，5 万步，K=2，仅动作 bin） | 95.5–95.7%；K=1/2/4/8/12 与 greedy 都在噪声内 | `eval_matrix_e0.md` |
+| E1 run1（四 suite 联合 PPO，LoRA r32，lr 3e-5，200 步） | step 80–200 平均 95.4–95.8%，没有提升；approx_kl ≈0.1 偏高 | `ppo_training_explained.md` |
+| E1 LIBERO-10（LoRA，lr 1e-5，512 条轨迹/步） | 只跑 1 步就停了：critic warm-up 50 个优化步占了大半预算 | 下文 2026-11-05 |
+
+结论：起点已经 95%+，RL 几乎没有提升空间。所以改成从弱起点出发、在单个短 suite 上做 RL。
+
+## 2. 决策记录
+
+- 2026-11-02（助手自定）：RL 用 LoRA（r32）。用户当时问过全量，但没有定下来。**已被 2026-11-05 的决定取代。**
+- 2026-11-04（用户）：PPO 用 K=2，只在动作 bin 上采样。
+- 2026-11-05（用户）：LIBERO-10 那条 run 不重启了，以后可能再看。
+- 2026-11-05（用户）：以后只在**最短的 suite LIBERO-Spatial** 上做 RL（成功轨迹平均 104 步）。
+- 2026-11-05（用户）：DDVLA 在 Spatial 上的 RL 用**全参数**更新，actor lr 用 RLinf 官方 π0 spatial PPO 的 **5e-6**。
+  - 原因：和官方配置对齐，也和 flow 那条线（全量）一致，两条线才能对比。
+  - 代价：每步权重同步 18–60 s（3 步诊断 `logs/diag_full.log`）；边训边评可能显存不够，到时先测峰值，不够就改成训练完再评。
+- 2026-11-05（用户）：RL 起点要弱，目标成功率约 50–60%。先在 Spatial 上扫 E0 的 5k–50k checkpoint（`scripts/launch/sweep_e0_spatial.sh`）来选。
+  - 第 0 步（原始 openvla-7b）走不了 ddvla 路径：没有 proprio 投影器，`<mask>` 也没训过。所以最早能评的是 5k。
+  - 如果 5k 也很高，就要更早存 checkpoint，或者用少量数据做 SFT。
+- 2026-11-05（用户）：下一个实验是 **OpenVLA 风格的 VLM 主干 + GR00T 风格的 flow matching 动作头，通过 starVLA 实现**，然后做 ReinFlow PPO。动作头**不自己写**，用 starVLA 现成的；RLinf 里已经有 `rlinf/models/embodiment/starvla`。
+  - SFT：全量，最多 3 万步，余弦学习率，参照 RLinf `examples/sft/config/libero_sft_openpi.yaml`（lr 2.5e-5，warmup 1000，batch 128，wd 1e-10）。
+  - RL：参照 `libero_spatial_ppo_openpi.yaml`（64 env × rollout_epoch 8，update_epoch 4，global 2048，lr 5e-6，全量，value_lr 1e-4，4 步去噪，flow_noise std ∈ [0.08, 0.16]）。
+  - 如果 flow 这条线有效，就用同样的流程重做 DDVLA。
+
+## 3. 当前在做的事
+
+### 3.1 E0 Spatial 扫描（2026-11-05 16:35 启动）
+
+`bash scripts/launch/sweep_e0_spatial.sh`：两条队列，每条 4 张 GPU（0-3 / 4-7），每个 checkpoint 评 500 个 episode。
+- 结果：`runs/eval/E0-sweep-spatial-<k>k/summary.txt`
+- 汇总：`logs/sweep_e0_spatial_summary.txt`
+
+### 3.2 DDVLA Spatial 全量 PPO（配置已写，未启动）
+
+配置：`configs/libero_spatial_ppo_ddvla.yaml`，由 LIBERO-10 配置派生。
+- 任务：libero_130 的 0–9 号任务，步数上限 256
+- 更新方式：`is_lora: False`，lr 5e-6，value_lr 2e-3
+- 每步：512 条轨迹，global batch 4096（每个训练步 4 次优化），critic warm-up 16 个优化步（= 4 个训练步）
+
+启动前要做的事：
+1. 用扫描结果选起点，覆盖 `actor.model.model_path`。
+2. 让 `eval_libero.sh` / `eval_watch.sh` 能评全量 checkpoint。现在 `PPO_FLAGS` 写死了 LoRA 的结构，而且默认评四个 suite。**扫描跑完前不能改 `eval_libero.sh`**，因为 bash 是边执行边读脚本的。
+3. 先跑 2 步冒烟：确认第 0 次更新 approx_kl == 0，测显存峰值和每个阶段的耗时，再定 `max_epochs`。
+4. 全量 checkpoint 的保存格式（`full_weights.pt`）还没在 GPU 上验证过：3 步诊断没有存盘。
+
+### 3.3 starVLA + GR00T flow 头（调研中）
+
+调研结论见 §4，还在写。
+
+## 4. starVLA / GR00T 调研
+
+（待补）
+
+## 5. 还没和用户确认的细节
+
+- DDVLA spatial 的 value_lr：沿用 2e-3（dVLA-RL）还是官方 π0 的 1e-4？现在用的是 2e-3（助手自定）。
+- update_epoch：DDVLA 线用 1（dVLA-RL），官方 π0 用 4。现在用 1（助手自定）。
+- critic_warmup_steps 16（助手自定；官方 π0 是 0）。
+- 训练中评测时只评 Spatial（快），训练结束后再评四个 suite 看遗忘？（助手打算这样做）
