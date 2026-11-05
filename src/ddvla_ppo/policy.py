@@ -90,6 +90,7 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         image_preprocess: str = "rlinf",
         action_input: str = "mask",
         unnorm_by_task: bool = False,
+        detach_critic_input: bool = False,
     ) -> None:
         super().__init__(config, action_dim, num_action_chunks, add_value_head, max_prompt_length)
         self.proprio_projector = ProprioProjector(llm_dim=self.llm_dim, proprio_dim=proprio_dim) if use_proprio else None
@@ -104,6 +105,9 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         self._action_input = action_input
         # Joint multi-suite training: pick each sample's normalization statistics by its task's suite.
         self._unnorm_by_task = unnorm_by_task
+        # True: the value loss trains only the value head; its gradient does not reach the shared backbone
+        # (RLinf libero_spatial_ppo_openpi.yaml sets openpi.detach_critic_input True for full-param PPO).
+        self._detach_critic_input = detach_critic_input
         self.decode_cfg: Optional[DecodeConfig] = None
 
     def setup_config_and_processor(self, model_config, input_processor):
@@ -116,6 +120,9 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
             action_vocab_only=self._action_vocab_only,
             choice_temperature=self._choice_temperature,
         )
+
+    def _values(self, hidden: torch.Tensor) -> torch.Tensor:
+        return self.value_head(hidden.detach() if self._detach_critic_input else hidden)
 
     @property
     def action_length(self) -> int:
@@ -295,7 +302,7 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
         out = decode(self._logits_fn(ctx), batch, self.action_length, cfg, device=inputs["input_ids"].device)
 
         if hasattr(self, "value_head") and calculate_values:
-            values = self.value_head(out.first_aux)
+            values = self._values(out.first_aux)
         else:
             values = torch.zeros(batch, 1, device=out.logprobs.device)
 
@@ -340,7 +347,7 @@ class DDVLAForRLActionPrediction(OpenVLAOFTForRLActionPrediction):
             _, first_hidden = logits_fn(torch.full_like(tokens, cfg.mask_token_id))
             logprobs, entropy = None, None
 
-        values = self.value_head(first_hidden) if hasattr(self, "value_head") and compute_values else None
+        values = self._values(first_hidden) if hasattr(self, "value_head") and compute_values else None
         return {"logprobs": logprobs if compute_logprobs else None, "entropy": entropy, "values": values}
 
 
@@ -394,6 +401,7 @@ def build_ddvla(cfg: DictConfig, torch_dtype=torch.bfloat16) -> DDVLAForRLAction
         proprio_dim=cfg.get("proprio_dim", 8),
         image_preprocess=cfg.get("image_preprocess", "rlinf"),
         action_input=cfg.get("action_input", "mask"),
+        detach_critic_input=cfg.get("detach_critic_input", False),
     )
     attn = model.language_model.config._attn_implementation
     assert attn == "sdpa", f"expected sdpa attention for bidirectional decoding, found {attn!r}"

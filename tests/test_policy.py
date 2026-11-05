@@ -39,3 +39,24 @@ def test_register_ddvla_model_type():
     from ddvla_ppo.policy import build_ddvla
 
     assert _MODEL_REGISTRY["ddvla"] is build_ddvla
+
+
+def test_detach_critic_input_blocks_value_gradient_to_backbone():
+    import torch
+
+    from ddvla_ppo.policy import DDVLAForRLActionPrediction
+
+    def grads(detach: bool):
+        # Bypass the 7B constructor: _values only needs value_head and the flag.
+        policy = DDVLAForRLActionPrediction.__new__(DDVLAForRLActionPrediction)
+        torch.nn.Module.__init__(policy)
+        policy.value_head = torch.nn.Linear(4, 1)
+        policy._detach_critic_input = detach
+        hidden = torch.randn(3, 4, requires_grad=True)
+        policy._values(hidden).sum().backward()
+        return hidden.grad, policy.value_head.weight.grad
+
+    hidden_grad, head_grad = grads(detach=True)
+    assert hidden_grad is None and head_grad is not None
+    hidden_grad, head_grad = grads(detach=False)
+    assert hidden_grad is not None and head_grad is not None

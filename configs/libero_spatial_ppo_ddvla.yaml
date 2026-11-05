@@ -152,6 +152,10 @@ actor:
     image_preprocess: rlinf
     add_value_head: True
     value_type: chunk_level
+    # Value loss trains only the value head, not the shared 7B backbone (user 2026-11-05; as RLinf's
+    # full-param pi0 spatial PPO, openpi.detach_critic_input True). Without it the backbone's update is the sum of
+    # policy and value gradients, clipped jointly to norm 1.
+    detach_critic_input: True
     # Full-parameter RL (2026-11-05). The 3-step full-param diagnostic (logs/diag_full.log) ran with offload on
     # 8 GPUs; weight sync took 18-60 s per step.
     is_lora: False
