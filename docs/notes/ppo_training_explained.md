@@ -145,7 +145,7 @@ $$\delta_h = R_h + \gamma\,V(o_{h+1})\,(1-d_{h+1}) - V(o_h),\qquad \hat A_h = \d
 - 不加熵奖励、不加 KL 惩罚、不混 SFT loss（与 dVLA-RL 一致）。
 - 聚合：`token-mean`，在未被 mask 的决策上求平均。
 
-### 3.8 一个训练步的节奏
+### 3.8 一个训练步的节奏（E1 run1 的旧配置：64 环境 × 1 轮、global batch 512；现行配置见 3.9）
 
 1. 权重同步（actor → rollout）；
 2. rollout：64 个环境各跑一个 episode，最多 64×64 = 4096 个决策；
@@ -156,6 +156,83 @@ $$\delta_h = R_h + \gamma\,V(o_{h+1})\,(1-d_{h+1}) - V(o_h),\qquad \hat A_h = \d
 **零更新检查**：参数不变时，rollout 的旧 log-prob 和 actor 重算的新 log-prob 必须逐位相等（approx_kl = 0）。
 前提是 `actor.micro_batch_size` 等于每个 rollout worker 一次推理的 batch（64 / 8 = 8）：bf16 的矩阵乘结果随 batch
 大小变化，pilot 里两者不等时 approx_kl 达 0.22，相等时正好为 0。冒烟第一件事就是检查这个。
+
+---
+
+### 3.9 batch 与各种“次数”汇总（2026-11-05，现行 Spatial 全量配置 `configs/libero_spatial_ppo_ddvla.yaml`）
+
+对照过源码：`rlinf/workers/actor/embodied_fsdp_actor_worker.py:91-101`（梯度累加数）、`:604-680`（打乱、切 mini-batch、
+update_epoch 循环）；冒烟 KL 记录里每个 mini-batch 有 512 个 micro 条目（8 卡 × 64），与下面的算法一致。
+
+**层级**
+
+```
+1 个训练步（RLinf 的 epoch / global_step；max_epochs、save_interval、EVERY 都数它）
+├─ ① 权重同步 actor → 8 个 rollout worker（全量约 26 s）
+├─ ② rollout（约 8 min）
+│    └─ rollout_epoch = 8 轮（串行）
+│         └─ 64 个环境并行，各跑 1 局（auto_reset False），每局 ≤ 256 环境步 = ≤ 32 个决策（chunk 8 步）
+│              └─ 每个决策：每个 rollout worker 对自己的 8 个环境做一次 batch 推理（K=2 轮去噪 = 2 次前向）
+│    → 64 × 8 = 512 条轨迹 = 512 × 32 = 16,384 个决策槽位（结束后的空位由 loss_mask 屏蔽，Spatial 约 40% 有效）
+└─ ③ 训练（约 7 min）
+     └─ update_epoch = 1 遍（每个样本只用一次）
+          └─ 每卡在本卡数据内打乱，切成 mini-batch：全局 4096 个槽位 → 16,384 / 4096 = 4 个 mini-batch
+               └─ 每个 mini-batch = 1 次参数更新（optimizer step）
+                    └─ 每卡 4096 / 8 = 512 个槽位，切成 micro-batch（8 个）→ 每卡 64 次前向+反向，梯度累加后更新一次
+```
+
+**几种 batch**
+
+| 名称 | 配置项 | 值 | 单位 | 作用 |
+|---|---|---|---|---|
+| 并行环境数 | `env.train.total_num_envs` | 64 | 环境 | 同时跑几局；均分给 8 个 rollout worker |
+| rollout 前向 batch | 由环境数 / rollout worker 数 / `pipeline_stage_num` 决定 | 8 | 环境 | rollout 一次推理几个样本 |
+| 每步轨迹数 | 环境数 × `rollout_epoch` | 512 | 轨迹 | 一步采多少数据（= dVLA-RL 的 “512 rollout trajectories per step”） |
+| 每步槽位数 | 轨迹数 × 每局最多决策数 | 16,384 | 决策槽位 | 训练阶段的数据量（含被屏蔽的空位） |
+| global batch | `actor.global_batch_size` | 4096 | 槽位（8 卡合计） | **一次参数更新用多少数据** |
+| 每卡 batch | global / 卡数 | 512 | 槽位 | |
+| micro batch | `actor.micro_batch_size` | 8 | 槽位 | 一次前向/反向放进显存的量，**只影响显存和速度，不影响数学结果** |
+
+约束：
+- **micro batch = rollout 前向 batch（8）**：bf16 矩阵乘的结果随 batch 大小变，两者相等时参数不变的情况下 rollout 与 actor 的
+  log-prob 才逐位相等（ratio 精确为 1；2026-11-02 pilot 两者不等时 approx_kl 0.22）。所以每卡 512 个槽位只能切成 64 个 8，
+  梯度累加 64 次，数学上等价于一次算 512 个。代价只是速度（小 batch 串行，训练阶段约 400 s）。想放大 micro 就得开
+  `recompute_logprobs`（训练前用 actor 自己的 micro batch 重算旧 log-prob，多一遍前向；ddvla 尚未接）。
+- global batch 能被 micro × 卡数（64）整除；每卡槽位数（2048）能被每卡 batch（512）整除。
+
+**几种次数**
+
+| 次数 | 算法 | 每训练步 | 用在哪 |
+|---|---|---|---|
+| 训练步 | — | 1 | `max_epochs`、`save_interval`、评测间隔 `EVERY` |
+| rollout 轮数 | `rollout_epoch` | 8 | 决定轨迹数 |
+| 实际环境步 | 512 局 × 平均局长 | 上限 131k，实际约 6.5 万 | 方案 §9 的物理步预算 |
+| 有效决策 | 环境步 / 8 | 约 8 千 | 每个是一个 PPO 样本 |
+| **参数更新（optimizer step）** | update_epoch × 槽位数 / global batch | 1 × 16,384 / 4096 = **4** | `critic_warmup_steps`、`lr_warmup_steps` **按它计数**；KL 记录里的 `minibatch` = 本步第几次更新 |
+| 每次更新的前向+反向 | 每卡 batch / micro | 64（每卡） | 梯度累加 |
+
+推论：critic 预热 16 = 前 4 个训练步；LIBERO-10 设 50、每步 8 次更新 = 6 个多训练步都在预热（已改）。同一训练步里，
+第 1 个 mini-batch 前还没更新过，ratio 必须精确为 1（零更新检查）；第 2—4 个前已更新 1—3 次，ratio 逐渐偏离，PPO clip 管的就是这个。
+
+**为什么是 4 次**：global batch 4096 沿用 LIBERO-10 配置。之前 global 512（每次更新约 64 条轨迹的数据）时，**一次**更新就把
+|ratio−1| 推到约 0.3，于是改成每次更新用更多数据、每步更新更少次。dVLA-RL 的 “global batch 512” 没写单位，无法确认它每步更新几次。
+
+**更新次数和单次步长是两回事**：mini-batch 1（只更新过 1 次）的 |ratio−1| 只反映**单次更新的步长**，与每步更新几次无关；更新次数
+决定的是同一步内偏离怎么累积（mini-batch 2、3…）。单次步长由 学习率 × Adam 归一化后的方向 × 56 个 token 求和的路径 log-prob
+对参数的敏感度 决定。Adam 第一步 m̂/√v̂ = sign(g)，每个参数恰好走 lr，与 batch 大小无关，所以减少更新次数、加大 batch 都不能
+缩小第一步；能缩小的是 lr、lr 预热（让 v 先积累）、detach value 梯度。单次步长合适之后，才谈得上像官方 π0 那样每步多更新几次。
+
+**与参考对照**
+
+| | 我们 | RLinf 官方 π0 Spatial | dVLA-RL |
+|---|---|---|---|
+| 环境 × 轮数 = 轨迹/步 | 64 × 8 = 512 | 64 × 8 = 512 | 64 × 8 = 512 |
+| 每局最多决策 | 256 / 8 = 32 | 240 / 5 = 48 | 256 / 16 = 16 |
+| 槽位/步 | 16,384 | 24,576 | 8,192 |
+| global batch | 4096 | 2048 | 512（单位未写） |
+| update_epoch | 1 | 4 | 1 |
+| 更新次数/步 | 4 | 12 × 4 = 48 | 16（按槽位）或 1（按轨迹） |
+| micro batch | 8 | 128 | 8 |
 
 ---
 
