@@ -52,15 +52,39 @@
 3. 先跑 2 步冒烟：确认第 0 次更新 approx_kl == 0，测显存峰值和每个阶段的耗时，再定 `max_epochs`。
 4. 全量 checkpoint 的保存格式（`full_weights.pt`）还没在 GPU 上验证过：3 步诊断没有存盘。
 
-### 3.3 starVLA + GR00T flow 头（调研中）
+### 3.3 starVLA + GR00T flow 头
 
-调研结论见 §4，还在写。
+调研完成，见 §4，等用户选路线。
 
-## 4. starVLA / GR00T 调研
+## 4. starVLA / GR00T 调研（2026-11-05）
 
-（待补）
+**结论：starVLA 没有 OpenVLA（Prismatic + Llama-2）主干，RLinf 的 starVLA 封装也只认 Qwen 系。**
+- starVLA 支持的 VLM（v1.6，`model/modules/vlm/`）：Qwen2.5/3/3.5-VL、Florence2、CosmosReason2、Gemma4、MiniCPM-V、Molmo2、PaliGemma（OpenPI）、VILA。
+- RLinf 封装：
+  - VLM 必须提供 `qwen_vl_interface`（`rlinf/models/embodiment/starvla/utils/profile.py:100-107`）。
+  - VLM 类型只能是 qwen / florence / cosmos（`profile.py:25-29`）。
+  - 动作头支持 fast / oft / adapter / pi / gr00t / dual，按 `framework_name` 的子串选（如 `QwenGR00T`）。
+- RLinf 里 starVLA flow 头的 RL 探索：
+  - 每次 rollout 随机选一个去噪步，只在这一步加高斯噪声，std = exp(`actor_logstd`)·√dt（`action_heads/flowmatching.py:629-687`）。
+  - `actor_logstd` 是一个与状态无关的可学习参数（初值 −2.5）。
+  - 这**不是 ReinFlow**：ReinFlow 用 noise net，噪声随状态变化。
+  - 要做 ReinFlow，得把 RLinf GR00T 自带的 `ExploreNoiseNet` 移植进来（`rlinf/models/embodiment/gr00t/gr00t_n1d5/gr00t_action_model.py:75-83,186-214`），在 `flowmatching.py:477,679` 两处把 `actor_logstd` 换成 noise net 的输出，约 100 行。
+- RLinf 没有 starVLA 的 SFT，也没有 starVLA 的 PPO 示例。
+  - 唯一的示例是 `libero_spatial_grpo_starvla.yaml`（QwenOFT + GRPO）。
+  - SFT 要用 starVLA 自己的 trainer，数据格式是 LeRobot（`IPEC-COMMUNITY/libero_spatial_no_noops_1.0.0_lerobot`）；本地只有 RLDS。
+- starVLA 没装。RLinf `requirements/install.sh --model starvla` 会 clone v1.6，需要另建 venv（transformers 版本和环境 B 冲突的可能性大）。
+- 现成 checkpoint：HF `StarVLA/bench-libero` 里有 Qwen2.5-VL-GR00T（四 suite 联合，3 万步），Spatial 97.8%，起点太强，所以还是要自己 SFT 或者取早期 checkpoint。
+
+可选路线：
+- **A. Qwen2.5-VL-3B + GR00T 头**：主干换掉，其他都用现成的。工作量：小到中。
+- **B. 在 starVLA 里自写 Prismatic VLM 模块 + framework，同时改 RLinf 封装**：保留 OpenVLA 主干。工作量：大，而且没有官方 baseline。
+- **C. RLinf 原生 GR00T N1.5**：ReinFlow 现成（`noise_method: reinflow`），但主干是 Eagle，也不是 OpenVLA。工作量：最小。
+
+等用户选（见 §5）。
 
 ## 5. 还没和用户确认的细节
+
+- **flow 线的主干**：starVLA 没有 OpenVLA 主干，要选 A / B / C（§4）。
 
 - DDVLA spatial 的 value_lr：沿用 2e-3（dVLA-RL）还是官方 π0 的 1e-4？现在用的是 2e-3（助手自定）。
 - update_epoch：DDVLA 线用 1（dVLA-RL），官方 π0 用 4。现在用 1（助手自定）。
