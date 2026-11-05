@@ -46,6 +46,13 @@ export PYTHONFAULTHANDLER=1
 # max_episode_steps_by_suite. Faster resets as in evaluation (docs/notes/eval_speed.md); FAST_SCHED is eval-only.
 export DDVLA_SUITE_LIMITS=1 DDVLA_FAST_SETTLE=${FAST_SETTLE:-1}
 
+# Private Ray for this run (see src/ddvla_ppo/train_embodied.py): never attach to an evaluation's cluster, and on exit
+# kill only the processes started from this temp dir (never `ray stop`). The socket path limit needs a short /tmp dir.
+RAY_TMP=$(mktemp -d /tmp/raytr_XXXXXX)
+export DDVLA_RAY_TMPDIR=$RAY_TMP
+cleanup_ray() { pkill -TERM -f -- "$RAY_TMP" 2>/dev/null || true; sleep 3; pkill -9 -f -- "$RAY_TMP" 2>/dev/null || true; }
+trap cleanup_ray EXIT
+echo "private ray temp_dir=$RAY_TMP" | tee -a $RUN_DIR/versions.txt
 cd $ROOT/RLinf
 python -m ddvla_ppo.train_embodied \
     --config-path $ROOT/configs --config-name $CONFIG \
