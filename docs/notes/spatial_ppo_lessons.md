@@ -15,6 +15,8 @@
 | 6 | **训练连上了评测的 Ray 集群**：RLinf 默认 `ray.init(address="auto")`，评测结束清理自己的 Ray 时，训练跟着挂了 | smoke3 第一次运行在 18:46 挂掉，日志里有 "Connecting to existing Ray cluster" | 训练也用私有 Ray（`DDVLA_RAY_TMPDIR`） | 2f4b567 |
 | 7 | **评测脚本只认 LoRA 格式的 checkpoint** | 读脚本 | `PPO_LORA_RANK=0`；`eval_watch.sh` 增加 `SUITES` | ed01ab5 |
 | 8 | **我自己的等待命令匹配到了自己**：用 `pgrep -f <实验名>` 判断训练是否还在，结果匹配到了等待命令本身，GPU 空转了 25 分钟；之后 `pkill -f` 又杀掉了自己的 shell | GPU 显存为 0，但脚本一直报"还在跑" | 改用 PID 判断 | — |
+| 10 | **lr 恒定时步长仍随 epoch 波动**：1e-6 下一次更新的偏离在 0.105 和 0.197 之间来回 | run2 逐 epoch 的 KL | KL 自适应 lr | dd5d4cd |
+| 11 | **评测的 8 个 worker 各自整份加载 fp32 checkpoint，主机内存不够** | 第三次评测被 Ray 的内存保护杀掉 | mmap 加载；训练期间的自动评测改用 4 卡 | b8d7e52 |
 | 9 | **官方 lr 5e-6 对这个策略太大**：一次更新造成的 \|ratio−1\| 大约每 1e-6 增加 0.09 | run1 第 3 个 epoch 内从 0.44 涨到 1.0 | lr 降到 1e-6，不做 lr 预热 | 43f3046 |
 
 ## 2. 关键数字
@@ -81,4 +83,14 @@
   - KL 和 clip 比例，各 epoch 的 mb3 应保持在 0.2 左右；
   - explained variance，value 从 0 开始学，应逐步升到正值；
   - 熵：贪心只有 59%，策略过快变得确定可能有害。
+- **20:13–21:21 run2 跑了 4 个 epoch 后停掉，从它的第 4 个 epoch checkpoint 续跑为 run3。** 原因：lr 恒定为 1e-6 时，一次更新的步长随 epoch 波动（mb1：0.105 / 0.150 / 0.197 / 0.110；epoch 3 结束时 0.349，clip 50%），固定的 lr 控制不住。
+- **run2 第 4 个 epoch 的评测，三次 86.8 / 86.6 / 86.4，平均 86.6%**；起点三次平均 84.1%。三次之间差不到 1 个点，两组没有重叠，**RL 已经带来了 2.5 个点的提升**。
+- 第三次评测第一次跑时，**主机内存不够**（cgroup 上限 1030 GB，Ray 在 95% 时杀进程）：评测的 8 个 worker 各自 `torch.load` 一份 30 GB 的 fp32 checkpoint，同时训练也在往 CPU offload。修复：评测 worker 用 mmap 加载（commit b8d7e52）；run3 的自动评测改用 4 卡。改后实测峰值 895 GB，余量仍不大。
+
+### run3（`libero_spatial_ppo_ddvla-20261105-212143`，从 run2 第 4 个 epoch 续跑；KL 自适应 lr，起始 5e-7；21:21 起）
+
+- 配置：commit dd5d4cd（`actor.optim.adaptive_lr`：每个 epoch 的 \|ratio−1\| 均值目标 0.08，超出 ×1.5 就把 lr 除以 1.5，低于 ÷1.5 就乘 1.5）。
+- 续跑检查：mb0 精确为 1，说明加载 checkpoint 后的首次同步正确。
+- epoch 5：lr 5e-7，mb1 / mb2 / mb3 为 0.105 / 0.115 / 0.130（clip 8–16%），在线成功率 **87.3%**（epoch 1–4 是 82–84%），explained variance 0.33。
+
 - 挑甜点 checkpoint 的方法：先从曲线上挑候选，每个候选评 3 遍（1500 局）再比。
