@@ -27,7 +27,7 @@ runner:
   logger:
     log_path: "../results"
     project_name: ddvla-ppo
-    experiment_name: "spatial_ppo_ddvla_e0-5k_full_lr5e-6"
+    experiment_name: "spatial_ppo_ddvla_e0-5k_full_lr1e-6"
     logger_backends: ["tensorboard", "swanlab"]
   # Set from the budget (方案 §9.1: 2M physical env steps per run) once the smoke run measures steps/epoch.
   max_epochs: 2
@@ -166,8 +166,11 @@ actor:
     is_lora: False
 
   optim:
-    # RLinf libero_spatial_ppo_openpi.yaml (full-param pi0): 5e-6.
-    lr: 5.0e-6
+    # 1e-6 (2026-11-05, after run1): RLinf's official full-param pi0 spatial lr 5e-6 is far too large for this
+    # policy. One update moves |ratio-1| by roughly 0.09 per 1e-6 of lr (0.107 at 1.25e-6, 0.14 at 2.5e-6,
+    # 0.44-0.52 at 5e-6), and Adam history does not shrink it: run1 (`libero_spatial_ppo_ddvla-20261105-192458`)
+    # epoch 3 at 5e-6 went 0.44 -> 1.0 within one epoch (clip 60%, max ratio 7.9) and was stopped.
+    lr: 1.0e-6
     value_lr: 2.0e-3
     adam_beta1: 0.9
     adam_beta2: 0.95
@@ -182,12 +185,11 @@ actor:
     # - lr_warmup_steps counts TRAINING steps: the scheduler steps once per training step
     #   (embodied_fsdp_actor_worker.py:695). RLinf's factor step/warmup made training step 1 run at lr 0 for the actor
     #   AND the value head (spatial run1, 2026-11-05: epoch 1 learned nothing); since ddvla_ppo.lr_warmup the factor
-    #   is (step+1)/(warmup+1): steps 1, 2 at 1/3, 2/3 of lr, full lr from step 3. Why warm up at all: Adam's first
-    #   update moves every parameter by exactly lr (m/sqrt(v) = sign(g)); in the smokes ONE update at 5e-6 gave
-    #   |ratio-1| 0.46-0.52 on the next mini-batch vs 0.15 one training step later.
+    #   is (step+1)/(warmup+1). The warm-up was meant to tame Adam's first update (m/sqrt(v) = sign(g), every
+    #   parameter moves by exactly lr), but at lr 1e-6 that first update is already small (~0.09), so none.
     critic_warmup_steps: 0
     lr_scheduler: constant
-    lr_warmup_steps: 2
+    lr_warmup_steps: 0
 
   fsdp_config:
     strategy: "fsdp"
