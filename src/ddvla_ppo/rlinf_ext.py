@@ -12,6 +12,10 @@ def register() -> None:
 
     register_model("ddvla", build_ddvla, category="embodied")
 
+    from ddvla_ppo.lr_warmup import install as install_lr_warmup
+
+    install_lr_warmup()
+
     import os
 
     if os.environ.get("DDVLA_SYNC_DUMP_DIR"):

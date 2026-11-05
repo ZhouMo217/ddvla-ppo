@@ -180,8 +180,9 @@ actor:
     #   untrained value no longer pushes the backbone, it only makes the first advantages noisier
     #   (value ~ 0 -> discounted return minus batch mean).
     # - lr_warmup_steps counts TRAINING steps: the scheduler steps once per training step
-    #   (embodied_fsdp_actor_worker.py:695) with factor step/warmup, so training step 1 runs at lr 0 for the actor AND
-    #   the value head (a rollout-only step), step 2 at 2.5e-6, full lr from step 3. Why warm up at all: Adam's first
+    #   (embodied_fsdp_actor_worker.py:695). RLinf's factor step/warmup made training step 1 run at lr 0 for the actor
+    #   AND the value head (spatial run1, 2026-11-05: epoch 1 learned nothing); since ddvla_ppo.lr_warmup the factor
+    #   is (step+1)/(warmup+1): steps 1, 2 at 1/3, 2/3 of lr, full lr from step 3. Why warm up at all: Adam's first
     #   update moves every parameter by exactly lr (m/sqrt(v) = sign(g)); in the smokes ONE update at 5e-6 gave
     #   |ratio-1| 0.46-0.52 on the next mini-batch vs 0.15 one training step later.
     critic_warmup_steps: 0
