@@ -72,6 +72,18 @@
 
 三次冒烟的结论、评测噪声和贪心评测结果见 `smoke_diag_records.md`。
 
+**run1 已停（20:12，助手按事先说明的规则停的）**：lr 5e-6 太大。
+- epoch 1：lr 为 0（RLinf 预热系数 step/W），在线成功率 83.2%；
+- epoch 2：lr 2.5e-6，\|ratio−1\| 在本 epoch 内 0.14 → 0.43；
+- epoch 3：lr 5e-6，同步检查通过（mb0 精确为 1），但一次更新后 0.44，两次后 1.0（clip 60%，单样本 ratio 最大 7.9）。
+- 没有存 checkpoint。KL 记录 `runs/diag/kltrace-spatial-run1-1105-1924`。
+
+**run2（20:13 启动）**：`runs/libero_spatial_ppo_ddvla-20261105-201319`（experiment `spatial_ddvla_e0-5k_full_lr1e-6_run2`）。
+- 配置 commit 43f3046：lr 1e-6，不做 lr 预热，其余同 run1；
+- KL 记录 `runs/diag/kltrace-spatial-run2-1105-2013`；
+- 48 个 epoch，每 4 个存盘并评测 Spatial。
+- 2026-11-05（助手自定）：actor lr 从用户定的 5e-6 降到 1e-6，依据是上面的 KL 数据。
+
 ## 4. starVLA / GR00T 调研（2026-11-05）
 
 **结论：starVLA 没有 OpenVLA（Prismatic + Llama-2）主干，RLinf 的 starVLA 封装也只认 Qwen 系。**
