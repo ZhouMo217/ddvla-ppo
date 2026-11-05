@@ -71,7 +71,8 @@ env:
   group_name: "EnvGroup"
   train:
     total_num_envs: 64
-    rollout_epoch: 1
+    # 64 envs x 8 rounds = 512 trajectories per training step (dVLA-RL Table 4: 512 rollout trajectories/step).
+    rollout_epoch: 8
     group_size: ${algorithm.group_size}
     # LIBERO-10 inside libero_130 (ddvla_ppo.libero_suites.LIBERO_130_TASK_IDS): uniform over 10 tasks x 50 states.
     task_id_filter: [120, 121, 122, 123, 124, 125, 126, 127, 128, 129]
@@ -125,7 +126,10 @@ actor:
   # Must equal the rollout forward batch (total_num_envs / rollout workers / pipeline stages = 64 / 8 / 1):
   # bf16 results depend on the GEMM batch size once LoRA B != 0 (approx_kl 0.22 vs exactly 0 in the pilot).
   micro_batch_size: 8
-  global_batch_size: 512
+  # Decision slots per optimizer step. One step holds 512 trajectories x 64 slots = 32768 (about 1/2 valid on
+  # LIBERO-10), so 4096 gives 8 optimizer steps per training step. With 512 slots (64 trajectories/step) one
+  # update already moved |ratio-1| to ~0.3 (docs/notes/ppo_training_explained.md).
+  global_batch_size: 4096
   seed: 1234
   enable_offload: True
 
