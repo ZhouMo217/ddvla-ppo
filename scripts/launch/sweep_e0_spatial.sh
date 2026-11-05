@@ -11,6 +11,14 @@ RUN=E0-ddvla-libero4-20261103-1435
 cd $ROOT
 unset CUDA_VISIBLE_DEVICES
 
+# Load each checkpoint's remote code once, serially. Otherwise the many workers of an eval write
+# transformers_modules/<ckpt>/ at the same time and some read a half-written processing_prismatic.py
+# (10k/20k failed this way on 2026-11-05 with "no attribute PrismaticImageProcessor").
+for k in 5 10 15 20 25 30 35 40 45 50; do
+    RLinf/.venv/bin/python -c "import sys; from transformers import AutoConfig, AutoProcessor; AutoConfig.from_pretrained(sys.argv[1], trust_remote_code=True); AutoProcessor.from_pretrained(sys.argv[1], trust_remote_code=True)" \
+        runs/sft/$RUN/$RUN--${k}000_chkpt > /dev/null 2>&1 || echo "prewarm ${k}k failed"
+done
+
 lane() {
     local gpus=$1; shift
     for k in "$@"; do

@@ -36,6 +36,8 @@
 ### 3.1 E0 Spatial 扫描（2026-11-05 16:35 启动）
 
 `bash scripts/launch/sweep_e0_spatial.sh`：两条队列，每条 4 张 GPU（0-3 / 4-7），每个 checkpoint 评 500 个 episode。
+- 第一次跑时，10k 和 20k 加载失败：多个进程同时写 HF 的动态模块缓存。已经加了“先逐个 checkpoint 串行预热缓存”，重跑时会跳过已经出结果的 checkpoint。
+- 已出结果：5k = 83.6%，已经高于 50–60% 的目标。如果更早的 checkpoint 都没有，就要从头 SFT，每 500–1000 步存一次。
 - 结果：`runs/eval/E0-sweep-spatial-<k>k/summary.txt`
 - 汇总：`logs/sweep_e0_spatial_summary.txt`
 
@@ -54,7 +56,7 @@
 
 ### 3.3 starVLA + GR00T flow 头
 
-调研完成，见 §4，等用户选路线。
+路线已定：在 RLinf 内实现，见 §4.1。
 
 ## 4. starVLA / GR00T 调研（2026-11-05）
 
@@ -80,11 +82,27 @@
 - **B. 在 starVLA 里自写 Prismatic VLM 模块 + framework，同时改 RLinf 封装**：保留 OpenVLA 主干。工作量：大，而且没有官方 baseline。
 - **C. RLinf 原生 GR00T N1.5**：ReinFlow 现成（`noise_method: reinflow`），但主干是 Eagle，也不是 OpenVLA。工作量：最小。
 
-等用户选（见 §5）。
+~~等用户选（见 §5）。~~ **已定（2026-11-05，用户）：都不选。代码都在 RLinf 仓库里实现**，不用 starVLA 的 trainer，也不装 starVLA 包。见 §4.1。
+
+### 4.1 flow 线实现方案（RLinf 内，2026-11-05）
+
+- **主干**：保留 OpenVLA（Prismatic + Llama-2 7B），复用 RLinf `openvla_oft` 和我们 `ddvla` 策略的输入构造（2 张图、proprio、按 suite 反归一化）。
+- **动作头**：从 starVLA v1.6 抄 GR00T 动作头（MIT 许可，源码只读放在 `third_party/starVLA`）。
+  - 涉及的文件：`GR00T_ActionHeader.py`（约 450 行）、`flow_matching_head/cross_attention_dit.py`、`action_encoder.py`。
+  - 只依赖 torch、transformers、diffusers，环境 B 都有（diffusers 0.30.3）。
+  - 接法和 starVLA 的 `QwenGR00T` 一样：VLM 最后一层 hidden states（OpenVLA 是 4096 维）作为 DiT 的 cross-attention 输入；DiT-B；action_horizon 8，action_dim 7，state_dim 8。
+- **RL**：ReinFlow 噪声网络直接用 RLinf 的 `ExploreNoiseNet`（`rlinf/models/embodiment/modules/explore_noise_net.py`）。
+  - 噪声注入和 log-prob 参照 RLinf GR00T 的 `noise_method: reinflow`（`gr00t_n1d5/gr00t_action_model.py:85-99,186-326,348-385`）。
+  - value head 用 RLinf 的 `ValueHead`。
+- **在 RLinf 里新增**：一个模型类型（暂名 `openvla_flow`，代码放 RLinf 的 `rlinf/models/embodiment/` 下）、一份 PPO 配置。
+- **SFT**：也在 RLinf 里做，接到 `rlinf/workers/sft/fsdp_vla_sft_worker.py`。
+  - 数据用本地 RLDS，复用 prismatic 的 RLDS 管线（环境 B 有 tensorflow 2.15）。
+  - 超参参照 `libero_sft_openpi.yaml`。
 
 ## 5. 还没和用户确认的细节
 
-- **flow 线的主干**：starVLA 没有 OpenVLA 主干，要选 A / B / C（§4）。
+- flow 线 SFT 的数据：只用 Spatial，还是像 E0 一样四个 suite 联合？现在打算只用 Spatial（助手自定）。
+- flow 线 SFT 的学习率：主干和动作头要不要分开？starVLA 官方是 VLM 1e-5、动作头 1e-4；openpi 是统一 2.5e-5。
 
 - DDVLA spatial 的 value_lr：沿用 2e-3（dVLA-RL）还是官方 π0 的 1e-4？现在用的是 2e-3（助手自定）。
 - update_epoch：DDVLA 线用 1（dVLA-RL），官方 π0 用 4。现在用 1（助手自定）。
