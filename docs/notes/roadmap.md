@@ -31,6 +31,10 @@
   - RL：参照 `libero_spatial_ppo_openpi.yaml`（64 env × rollout_epoch 8，update_epoch 4，global 2048，lr 5e-6，全量，value_lr 1e-4，4 步去噪，flow_noise std ∈ [0.08, 0.16]）。
   - 如果 flow 这条线有效，就用同样的流程重做 DDVLA。
 
+- 2026-11-05 16:57（用户）：E0 5k 的 Spatial 83.6% **够跑 RL**，就用它当 DDVLA Spatial RL 的起点；扫描的其余 checkpoint 不再评（扫描已停）。
+- 2026-11-05 17:05（用户）：flow 线 SFT 用**四个 suite 联合**训练（不是只用 Spatial）；主干是 OpenVLA，接 GR00T 动作头；**主干和动作头学习率分开**（初值参照 starVLA：主干 1e-5，动作头 1e-4，冒烟看 loss 再定）。
+- 2026-11-05（助手修正）：critic warm-up 在 RLinf 里按**优化步**计数（`fsdp_model_manager.optimizer_steps`），不是训练步；预热期间 actor 冻结，approx_kl 必然为 0，所以在预热期间做的 "KL=0" 冒烟检查无效（E1 冒烟就犯了这个错）。Spatial 配置：正式 run 预热 16 个优化步 = 4 个训练步；冒烟用 `actor.optim.critic_warmup_steps=0`，让第 2 步开头的 KL 检查发生在一次真实更新 + 权重同步之后。
+
 ## 3. 当前在做的事
 
 ### 3.1 E0 Spatial 扫描（2026-11-05 16:35 启动）
@@ -49,8 +53,8 @@
 - 每步：512 条轨迹，global batch 4096（每个训练步 4 次优化），critic warm-up 16 个优化步（= 4 个训练步）
 
 启动前要做的事：
-1. 用扫描结果选起点，覆盖 `actor.model.model_path`。
-2. 让 `eval_libero.sh` / `eval_watch.sh` 能评全量 checkpoint。现在 `PPO_FLAGS` 写死了 LoRA 的结构，而且默认评四个 suite。**扫描跑完前不能改 `eval_libero.sh`**，因为 bash 是边执行边读脚本的。
+1. ~~用扫描结果选起点~~：E0 5k（83.6%），已写进配置（commit ed01ab5）。
+2. ~~让评测脚本能评全量 checkpoint~~：`PPO_LORA_RANK=0`，`eval_watch.sh` 加了 `SUITES`（commit ed01ab5）。原问题：现在 `PPO_FLAGS` 写死了 LoRA 的结构，而且默认评四个 suite。**扫描跑完前不能改 `eval_libero.sh`**，因为 bash 是边执行边读脚本的。
 3. 先跑 2 步冒烟：确认第 0 次更新 approx_kl == 0，测显存峰值和每个阶段的耗时，再定 `max_epochs`。
 4. 全量 checkpoint 的保存格式（`full_weights.pt`）还没在 GPU 上验证过：3 步诊断没有存盘。
 
@@ -101,8 +105,8 @@
 
 ## 5. 还没和用户确认的细节
 
-- flow 线 SFT 的数据：只用 Spatial，还是像 E0 一样四个 suite 联合？现在打算只用 Spatial（助手自定）。
-- flow 线 SFT 的学习率：主干和动作头要不要分开？starVLA 官方是 VLM 1e-5、动作头 1e-4；openpi 是统一 2.5e-5。
+- ~~flow 线 SFT 数据~~：已定，四 suite 联合（用户 2026-11-05）。
+- ~~flow 线 SFT 学习率是否分开~~：已定，分开（用户 2026-11-05）。具体数值待冒烟。
 
 - DDVLA spatial 的 value_lr：沿用 2e-3（dVLA-RL）还是官方 π0 的 1e-4？现在用的是 2e-3（助手自定）。
 - update_epoch：DDVLA 线用 1（dVLA-RL），官方 π0 用 4。现在用 1（助手自定）。
