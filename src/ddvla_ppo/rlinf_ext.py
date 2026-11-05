@@ -16,6 +16,11 @@ def register() -> None:
 
     install_lr_warmup()
 
+    from ddvla_ppo.adaptive_lr import install as install_adaptive_lr
+
+    # No-op unless actor.optim.adaptive_lr is set.
+    install_adaptive_lr()
+
     import os
 
     if os.environ.get("DDVLA_SYNC_DUMP_DIR"):

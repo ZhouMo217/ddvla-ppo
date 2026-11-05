@@ -171,6 +171,17 @@ actor:
     # 0.44-0.52 at 5e-6), and Adam history does not shrink it: run1 (`libero_spatial_ppo_ddvla-20261105-192458`)
     # epoch 3 at 5e-6 went 0.44 -> 1.0 within one epoch (clip 60%, max ratio 7.9) and was stopped.
     lr: 1.0e-6
+    # KL-adaptive actor lr (src/ddvla_ppo/adaptive_lr.py), added after run2 epoch 3: at a constant 1e-6 the change
+    # from one update still grew epoch over epoch (|ratio-1| after one update 0.105 -> 0.150 -> 0.197) as the value
+    # function learned. target = per-step mean of actor/ratio_abs (mini-batch 0 counts as 0); run2 epoch 1, which
+    # was healthy (end of epoch 0.14, clip 16%), had 0.092.
+    adaptive_lr:
+      target: 0.08
+      band: 1.5
+      factor: 1.5
+      min_lr: 1.0e-8
+      max_lr: 2.0e-6
+      lr_from_config_on_start: False
     value_lr: 2.0e-3
     adam_beta1: 0.9
     adam_beta2: 0.95
