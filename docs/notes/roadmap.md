@@ -62,6 +62,16 @@
 
 路线已定：在 RLinf 内实现，见 §4.1。
 
+### 3.4 DDVLA Spatial 全量 PPO run1（2026-11-05 19:25 启动）
+
+`runs/libero_spatial_ppo_ddvla-20261105-192458`（experiment `spatial_ddvla_e0-5k_full_run1`），配置 commit e11bb46：
+- 起点 E0 5k，全参数，fp32 主权重（计算和 rollout 仍是 bf16），value 输入 detach；
+- critic 预热 0；lr 预热 2 个**训练步**（第 1 步 lr 为 0，第 2 步 2.5e-6，第 3 步起 5e-6）；
+- 48 步，每 4 步存盘，并自动评测 Spatial（`eval_watch.sh`）；
+- 逐 mini-batch 的 KL 记录在 `runs/diag/kltrace-spatial-run1-1105-1924`。
+
+三次冒烟的结论、评测噪声和贪心评测结果见 `smoke_diag_records.md`。
+
 ## 4. starVLA / GR00T 调研（2026-11-05）
 
 **结论：starVLA 没有 OpenVLA（Prismatic + Llama-2）主干，RLinf 的 starVLA 封装也只认 Qwen 系。**
