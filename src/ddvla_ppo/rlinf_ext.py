@@ -24,6 +24,11 @@ def register() -> None:
 
         install_episode_log()
 
+    if os.environ.get("DDVLA_KL_TRACE_DIR"):
+        from ddvla_ppo.kl_trace import install as install_kl_trace
+
+        install_kl_trace()
+
     if os.environ.get("DDVLA_SUITE_LIMITS") == "1":
         from ddvla_ppo.libero_suites import install_suite_limits
 
