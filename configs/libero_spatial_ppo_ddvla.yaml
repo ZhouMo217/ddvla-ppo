@@ -118,7 +118,9 @@ rollout:
   pipeline_stage_num: 1
   model:
     model_path: ${actor.model.model_path}
-    precision: ${actor.model.precision}
+    # Rollout stays bf16 while the actor keeps fp32 master weights; the patch syncer casts actor weights to the
+    # receiver dtype (round to nearest, same cast FSDP mixed precision applies in the actor forward).
+    precision: bf16
 
 actor:
   group_name: "ActorGroup"
@@ -137,7 +139,10 @@ actor:
     model_type: "ddvla"
     # RL start = E0 5k (Spatial 83.6%, runs/eval/E0-sweep-spatial-5k; user 2026-11-05: "83.6 够跑 RL", rest of sweep cancelled).
     model_path: "/mnt/workspace/data/jiangxu/ddvla-ppo/runs/sft/E0-ddvla-libero4-20261103-1435/E0-ddvla-libero4-20261103-1435--5000_chkpt"
-    precision: "bf16"
+    # fp32 master weights (as RLinf's official full-param pi0 PPO). With bf16 storage AdamW's 5e-6 steps were rounded
+    # away on every weight with |w| > ~1e-3: after 8 updates only 5-11% of backbone elements had changed
+    # (scripts/diag/ckpt_diff.py on the 2026-11-05 smoke). Compute stays bf16 via fsdp_config.mixed_precision.
+    precision: "fp32"
     mask_token_id: 32001
     # Required by the OFT base class; per-sample keys come from the task (unnorm_by_task).
     unnorm_key: libero_spatial_no_noops
@@ -174,14 +179,19 @@ actor:
     # 8 updates/step; here 16 = 4 training steps at 4 updates/step. Smoke runs override it to 0 so the
     # zero-update KL check is made after a real actor update and weight sync.
     critic_warmup_steps: 16
+    # Linear lr warm-up over the first 16 actor updates (counted from the end of the critic warm-up, when RLinf
+    # rebuilds optimizer and scheduler). Adam's first update moves every parameter by exactly lr (m/sqrt(v) = sign(g)):
+    # in the smoke ONE update at 5e-6 gave |ratio-1| 0.52 on the next mini-batch, vs 0.15 one step later.
+    lr_scheduler: constant
+    lr_warmup_steps: 16
 
   fsdp_config:
     strategy: "fsdp"
     gradient_checkpointing: True
     mixed_precision:
-      param_dtype: ${actor.model.precision}
-      reduce_dtype: ${actor.model.precision}
-      buffer_dtype: ${actor.model.precision}
+      param_dtype: bf16
+      reduce_dtype: bf16
+      buffer_dtype: bf16
     # RLinf adds these only for its built-in OpenVLA types.
     wrap_policy:
       transformer_layer_cls_to_wrap: ["LlamaDecoderLayer"]
