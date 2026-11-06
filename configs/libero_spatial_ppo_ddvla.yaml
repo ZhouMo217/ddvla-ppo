@@ -19,8 +19,10 @@ hydra:
 cluster:
   num_nodes: 1
   # Physical GPU ids (RLinf ignores an outer CUDA_VISIBLE_DEVICES). All 8 GPUs given to this project 2026-11-04.
+  # DDVLA_TRAIN_GPUS overrides (e.g. 4-7 while GPUs 0-1 serve other jobs); then actor.micro_batch_size must be
+  # 64 / number of GPUs (16 on 4 GPUs), see the micro_batch_size comment.
   component_placement:
-    actor,env,rollout: 0-7
+    actor,env,rollout: ${oc.env:DDVLA_TRAIN_GPUS,0-7}
 
 runner:
   task_type: embodied
