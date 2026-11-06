@@ -84,6 +84,12 @@
 - 48 个 epoch，每 4 个存盘并评测 Spatial。
 - 2026-11-05（助手自定）：actor lr 从用户定的 5e-6 降到 1e-6，依据是上面的 KL 数据。
 
+### 3.5 DDVLA Spatial 全量 PPO 结果（2026-11-06）
+
+run2（4 个 epoch，lr 1e-6）接 run3（44 个 epoch，KL 自适应 lr）：`runs/libero_spatial_ppo_ddvla-20261105-212143`。
+- 最终 checkpoint epoch 48：Spatial **97.3%**（3×500 局）。起点 E0 5k 为 84.1%，提升 13.2 个点，与 E0 50k SFT（96.6–97.0）持平。
+- 曲线逐 checkpoint 的数字、配置演变与经验，见 `spatial_ppo_lessons.md`。
+
 ## 4. starVLA / GR00T 调研（2026-11-05）
 
 **结论：starVLA 没有 OpenVLA（Prismatic + Llama-2）主干，RLinf 的 starVLA 封装也只认 Qwen 系。**
