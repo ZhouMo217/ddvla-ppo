@@ -107,17 +107,21 @@ def main():
         "task_descriptions": [ref["task"]] * batch,
     }
     torch.manual_seed(0)
-    bf16 = build_ddvla(make_cfg(model_dir, "bf16"), torch.bfloat16).cuda().eval()
+    # NOISE_DTYPE=fp16 runs the "bf16" rows in fp16 instead (10 vs 7 mantissa bits, range 6.5e4).
+    low = torch.float16 if os.environ.get("NOISE_DTYPE") == "fp16" else torch.bfloat16
+    print(f"low-precision dtype: {low}")
+    bf16 = build_ddvla(make_cfg(model_dir, "bf16"), low).cuda().eval()
     master = {n: p.detach().float().clone() for n, p in bf16.named_parameters()}
     _, result = bf16.predict_action_batch(env_obs=env_obs, do_sample=True, temperature=1.0, top_k=-1, top_p=1.0)
     fi = result["forward_inputs"]
     base_tok16 = token_logprob(bf16, fi)
     base_bf16 = base_tok16.sum(-1)
+    print(f"non-finite token log-probs: {int((~torch.isfinite(base_tok16)).sum())}")
     prev = result["prev_logprobs"].float().reshape(batch, -1).sum(-1)
     print(f"bf16 recompute vs rollout: max |diff| {float((base_bf16 - prev).abs().max()):.3e}")
 
     fp32 = build_ddvla(make_cfg(model_dir, "fp32"), torch.float32).cuda().eval()
-    fi32 = {k: (v.float() if torch.is_tensor(v) and v.dtype == torch.bfloat16 else v) for k, v in fi.items()}
+    fi32 = {k: (v.float() if torch.is_tensor(v) and v.dtype in (torch.bfloat16, torch.float16) else v) for k, v in fi.items()}
     base_tok32 = token_logprob(fp32, fi32)
     base_fp32 = base_tok32.sum(-1)
     print(f"fp32 vs bf16 path log-prob of the same tokens: mean |diff| {float((base_fp32 - base_bf16).abs().mean()):.3f}")

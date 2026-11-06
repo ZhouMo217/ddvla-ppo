@@ -178,6 +178,10 @@ actor:
     # function learned. target = per-step mean of actor/ratio_abs (mini-batch 0 counts as 0); run2 epoch 1, which
     # was healthy (end of epoch 0.14, clip 16%), had 0.092.
     adaptive_lr:
+      # False = fixed lr (lr_from_config_on_start still applies). 2026-11-06: one-update |ratio-1| at chunk level has
+      # a bf16 noise floor (~0.10 from E0 5k, ~0.36 from E0 50k; scripts/diag/bf16_noise_floor.py), so adapting on
+      # it is invalid once the floor exceeds the target.
+      enabled: True
       target: 0.08
       band: 1.5
       factor: 1.5
