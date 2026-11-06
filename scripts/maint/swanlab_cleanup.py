@@ -48,10 +48,15 @@ def main() -> None:
                 print(f"SKIP {project} {run.run_id}: name {run.name!r} != expected {ids[run.run_id]!r}")
                 continue
             if delete:
+                # swanlab 0.10: delete() without commit=True only prints a warning and deletes nothing.
                 try:
-                    run.delete()
+                    ok = run.delete(commit=True)
                 except Exception as exc:  # report and continue with the rest
-                    print(f"FAILED {project} {run.run_id} {run.name}: {exc!r}")
+                    ok, err = False, exc
+                else:
+                    err = None
+                if not ok:
+                    print(f"FAILED {project} {run.run_id} {run.name}: {err!r}")
                     continue
             done += 1
             print(f"{'deleted' if delete else 'would delete'} {project} {run.run_id} {run.name}")
