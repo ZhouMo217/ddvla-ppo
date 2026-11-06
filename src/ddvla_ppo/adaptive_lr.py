@@ -63,7 +63,9 @@ def install() -> None:
         self._ddvla_lr_started = True
         metrics = original(self)
         in_critic_warmup = self.critic_warmup_steps > 0
-        if cfg and metrics and "actor/ratio_abs" in metrics and not in_critic_warmup:
+        # enabled: False keeps lr_from_config_on_start (force the configured lr on resume) but stops adapting; used
+        # after the bf16 noise-floor finding (scripts/diag/bf16_noise_floor.py), where ratio_abs mostly measures noise.
+        if cfg and cfg.get("enabled", True) and metrics and "actor/ratio_abs" in metrics and not in_critic_warmup:
             lr = next_lr(
                 _actor_lr(self),
                 float(metrics["actor/ratio_abs"]),
