@@ -43,6 +43,11 @@ def register() -> None:
 
         install_suite_limits()
 
+        # No-op unless env.train.task_weights is set.
+        from ddvla_ppo.task_weights import install as install_task_weights
+
+        install_task_weights()
+
     if os.environ.get("DDVLA_FAST_SETTLE") == "1":
         from ddvla_ppo.libero_speed import install as install_fast_settle
 

@@ -78,6 +78,8 @@ env:
     group_size: ${algorithm.group_size}
     # LIBERO-Spatial = libero_130 tasks 0-9 (ddvla_ppo.libero_suites.LIBERO_130_TASK_IDS): uniform over 10 tasks x 50 states.
     task_id_filter: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    # One weight per task in task_id_filter order (src/ddvla_ppo/task_weights.py); null = RLinf's uniform sampling.
+    task_weights: null
     use_ordered_reset_state_ids: False
     # dVLA-RL limits per suite; max_episode_steps must be the largest (checked by ddvla_ppo.libero_suites).
     max_episode_steps: 256
