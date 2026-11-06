@@ -11,6 +11,11 @@ the same tokens. Do the same in a pure fp32 model for the "true" change. If the 
 fp32 change scales with eps, the floor is numerical.
 
     CUDA_VISIBLE_DEVICES=2 RLinf/.venv/bin/python scripts/diag/bf16_noise_floor.py <model_dir> [batch]
+
+Round 2 (same day): besides the path-level ratio (RLinf logprob_type chunk_level, 56 tokens summed), also report
+the per-token ratio (token_level) and the per-chunk-step ratio (action_level, 7 tokens summed), plus clip fractions
+at 0.2, and repeat the bf16 scan with the final norm + lm_head computed in fp32 ("head32") to see how much of the
+floor comes from rounding the logits to bf16.
 """
 
 import os
@@ -39,18 +44,56 @@ def make_cfg(model_path: str, precision: str):
     )
 
 
-def path_logprob(model, forward_inputs):
+def token_logprob(model, forward_inputs):
     with torch.no_grad():
         out = model.default_forward(forward_inputs, compute_logprobs=True)
-    return out["logprobs"].float().reshape(out["logprobs"].shape[0], -1).sum(-1)
+    return out["logprobs"].float().reshape(out["logprobs"].shape[0], -1)
+
+
+def path_logprob(model, forward_inputs):
+    return token_logprob(model, forward_inputs).sum(-1)
+
+
+def granular_stats(d):
+    """d: [B, 56] per-token log-ratio. Mean |r-1| and clip fraction (|r-1|>0.2) at token/action/chunk level."""
+    levels = {"token": d, "action": d.reshape(d.shape[0], -1, 7).sum(-1), "chunk": d.sum(-1)}
+    return {k: (float((v.exp() - 1).abs().mean()), float(((v.exp() - 1).abs() > 0.2).float().mean())) for k, v in levels.items()}
+
+
+def install_fp32_head(model):
+    """Final RMSNorm and lm_head in fp32 (weights from an fp32 copy that set_perturbed keeps in sync)."""
+    import types
+
+    import torch.nn.functional as F
+
+    lm = model.language_model
+    norm, head = lm.model.norm, lm.lm_head
+    model._head32 = {"norm": norm.weight.detach().float().clone(), "head": head.weight.detach().float().clone()}
+
+    def norm_fwd(self, x):
+        x = x.float()
+        x = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.variance_epsilon)
+        return model._head32["norm"] * x
+
+    def head_fwd(self, x):
+        return F.linear(x.float(), model._head32["head"])
+
+    norm.forward = types.MethodType(norm_fwd, norm)
+    head.forward = types.MethodType(head_fwd, head)
+    return {"norm": "language_model.model.norm.weight", "head": "language_model.lm_head.weight"}
 
 
 @torch.no_grad()
-def set_perturbed(model, master, eps):
+def set_perturbed(model, master, eps, head32_names=None):
     for i, (name, p) in enumerate(model.named_parameters()):
         g = torch.Generator(device=p.device).manual_seed(1000 + i)
         sign = torch.randint(0, 2, p.shape, generator=g, device=p.device, dtype=torch.int8).float().mul_(2).sub_(1)
-        p.copy_((master[name] + eps * sign).to(p.dtype))
+        new = master[name] + eps * sign
+        p.copy_(new.to(p.dtype))
+        if head32_names:
+            for k, n in head32_names.items():
+                if n == name:
+                    model._head32[k].copy_(new)
 
 
 def main():
@@ -68,28 +111,50 @@ def main():
     master = {n: p.detach().float().clone() for n, p in bf16.named_parameters()}
     _, result = bf16.predict_action_batch(env_obs=env_obs, do_sample=True, temperature=1.0, top_k=-1, top_p=1.0)
     fi = result["forward_inputs"]
-    base_bf16 = path_logprob(bf16, fi)
+    base_tok16 = token_logprob(bf16, fi)
+    base_bf16 = base_tok16.sum(-1)
     prev = result["prev_logprobs"].float().reshape(batch, -1).sum(-1)
     print(f"bf16 recompute vs rollout: max |diff| {float((base_bf16 - prev).abs().max()):.3e}")
 
     fp32 = build_ddvla(make_cfg(model_dir, "fp32"), torch.float32).cuda().eval()
     fi32 = {k: (v.float() if torch.is_tensor(v) and v.dtype == torch.bfloat16 else v) for k, v in fi.items()}
-    base_fp32 = path_logprob(fp32, fi32)
+    base_tok32 = token_logprob(fp32, fi32)
+    base_fp32 = base_tok32.sum(-1)
     print(f"fp32 vs bf16 path log-prob of the same tokens: mean |diff| {float((base_fp32 - base_bf16).abs().mean()):.3f}")
 
-    print(f"{'eps':>8} | {'bf16 mean|r-1|':>15} {'bf16 std d':>11} | {'fp32 mean|r-1|':>15} {'fp32 std d':>11} | bf16 elems changed")
-    for eps in [0.0, 1e-9, 1e-8, 1e-7, 3e-7, 1e-6, 3e-6, 1e-5]:
-        set_perturbed(bf16, master, eps)
-        d16 = path_logprob(bf16, fi) - base_bf16
-        changed = sum(int((p.float() != master[n]).sum()) for n, p in bf16.named_parameters())
-        total = sum(p.numel() for p in bf16.parameters())
+    eps_list = [0.0, 1e-9, 1e-7, 3e-7, 1e-6, 1e-5]
+    ref32 = {}
+    for eps in eps_list:
         set_perturbed(fp32, master, eps)
-        d32 = path_logprob(fp32, fi32) - base_fp32
-        print(
-            f"{eps:8.0e} | {float((d16.exp() - 1).abs().mean()):15.4f} {float(d16.std()):11.4f} | "
-            f"{float((d32.exp() - 1).abs().mean()):15.4f} {float(d32.std()):11.4f} | {changed / total:.2%}"
-        )
+        ref32[eps] = token_logprob(fp32, fi32) - base_tok32
+    hdr = f"{'eps':>8} | {'token |r-1| clip':>17} | {'action |r-1| clip':>18} | {'chunk |r-1| clip':>17}"
 
+    def show(name, deltas):
+        print(f"\n[{name}]  (|r-1| mean, fraction with |r-1|>0.2)")
+        print(hdr)
+        for eps in eps_list:
+            st = granular_stats(deltas[eps])
+            print(f"{eps:8.0e} | " + " | ".join(f"{st[k][0]:9.4f} {st[k][1]:6.1%}" for k in ("token", "action", "chunk")))
+
+    show("fp32 forward = true change", ref32)
+    d16 = {}
+    for eps in eps_list:
+        set_perturbed(bf16, master, eps)
+        d16[eps] = token_logprob(bf16, fi) - base_tok16
+    show("bf16 forward (current training)", d16)
+    tok = d16[1e-9]
+    print(f"bf16 eps=1e-9: per-token log-ratio std {float(tok.std()):.4f}, path std {float(tok.sum(-1).std()):.4f}, "
+          f"sqrt(56)*token std {float(tok.std()) * 56 ** 0.5:.4f} (equal if tokens independent)")
+
+    set_perturbed(bf16, master, 0.0)
+    names = install_fp32_head(bf16)
+    base_h = token_logprob(bf16, fi)
+    print(f"\nhead32 vs fp32 path log-prob of the same tokens: mean |diff| {float((base_h.sum(-1) - base_fp32).abs().mean()):.3f}")
+    dh = {}
+    for eps in eps_list:
+        set_perturbed(bf16, master, eps, names)
+        dh[eps] = token_logprob(bf16, fi) - base_h
+    show("bf16 body + fp32 final norm/lm_head", dh)
 
 if __name__ == "__main__":
     main()
