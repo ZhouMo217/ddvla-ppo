@@ -19,6 +19,7 @@
 #                     评 PPO checkpoint：<checkpoint_dir> 仍给 SFT 起点（E0），按训练时的 LoRA 结构与 value head
 #                     搭模型后载入这份完整权重（RLinf runner.ckpt_path）
 #   PPO_LORA_RANK=32  训练时的 LoRA rank；全参数训练的 checkpoint 设 0
+#   PRECISION=bf16    推理精度（rollout.model.precision）；fp16 训练的 checkpoint 设 fp16，与训练 rollout 一致
 #   TIMING=1          逐 chunk 计时写到 <suite>/timing/（python -m ddvla_ppo.eval_timing <dir> 汇总）
 #   FAST_SETTLE=1     1：开局等待步不渲染（只渲染最后一步，物理与返回观测不变）
 #   FAST_SCHED=1      1：重置时优先给同任务的初始状态（免重建环境）；整组环境跑完后跳过仿真与推理
@@ -95,7 +96,7 @@ if [ "${FAST_SCHED:-1}" = 1 ]; then LOOP_EPISODES=$(( (500 + NUM_ENVS - 1) / NUM
     echo "RLinf     $(git -C $ROOT/RLinf rev-parse HEAD)"
     echo "checkpoint=$CKPT branch=$BRANCH action_input=$ACTION_INPUT num_steps=$NUM_STEPS temperature_eval=$TEMP"
     echo "vocab=${VOCAB:-bins} action_vocab_only=$VOCAB_ONLY choice_temperature=$CHOICE_TEMP"
-    echo "ppo_ckpt=${PPO_CKPT:-none} ppo_lora_rank=${PPO_LORA_RANK:-n/a}"
+    echo "ppo_ckpt=${PPO_CKPT:-none} ppo_lora_rank=${PPO_LORA_RANK:-n/a} precision=${PRECISION:-bf16}"
     echo "fast_settle=${FAST_SETTLE:-1} fast_sched=${FAST_SCHED:-1} hard_reset=${HARD_RESET:-False} pipe_stages=${PIPE_STAGES:-2}"
     echo "gpus=$DDVLA_EVAL_GPUS num_envs=$NUM_ENVS suites=$SUITES"
 } > $OUT/versions.txt
@@ -136,6 +137,7 @@ for s in $SUITES; do
         env.eval.max_steps_per_rollout_epoch=$((LOOP_EPISODES * MAX)) \
         rollout.pipeline_stage_num=${PIPE_STAGES:-2} \
         rollout.model.model_path=$CKPT \
+        rollout.model.precision=${PRECISION:-bf16} \
         rollout.model.unnorm_key=${SUITE}_no_noops \
         rollout.model.action_input=$ACTION_INPUT \
         rollout.model.num_denoise_steps=$NUM_STEPS \
