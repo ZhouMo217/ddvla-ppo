@@ -34,6 +34,9 @@ COMMON=(
     actor.fsdp_config.mixed_precision.reduce_dtype=fp32
     actor.fsdp_config.mixed_precision.buffer_dtype=fp16
     ++actor.fsdp_config.grad_scaler.enabled=True
+    # Default init_scale 65536 overflowed in the first smoke (11-08 18:26: nan, nan at 65536/32768, inf at 16384, ok
+    # at 8192); 1024 leaves 8x margin, and growth (every 2000 steps) never happens in a ~100-step run.
+    ++actor.fsdp_config.grad_scaler.init_scale=1024
     "env.train.task_weights=[1,1,1,1,5,1,1,1,1,1]"
 )
 
