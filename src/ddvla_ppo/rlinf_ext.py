@@ -58,6 +58,22 @@ def register() -> None:
 
         install_eval_sched()
 
+    # Training-speed patches (ddvla_ppo.train_speed), each off unless its variable is "1".
+    if os.environ.get("DDVLA_PARALLEL_RECONF") == "1":
+        from ddvla_ppo.train_speed import install_parallel_reconfigure
+
+        install_parallel_reconfigure()
+
+    if os.environ.get("DDVLA_TRAIN_IDLE_SKIP") == "1":
+        from ddvla_ppo.train_speed import install_train_idle_skip
+
+        install_train_idle_skip()
+
+    if os.environ.get("DDVLA_COMPACT_TRAIN") == "1":
+        from ddvla_ppo.train_speed import install_compact_train
+
+        install_compact_train()
+
     if os.environ.get("DDVLA_EVAL_MMAP_LOAD") == "1":
         from ddvla_ppo.mmap_load import install as install_mmap_load
 
