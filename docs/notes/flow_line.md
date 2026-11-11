@@ -117,3 +117,45 @@ bash scripts/launch/eval_libero.sh <SFT ckpt | PPO ckpt 目录> flow spatial
 | log-prob | 每 token 的分类 log-prob 求和 | 每动作元素的高斯 log-prob 求和 |
 | SFT | 环境 A（离散扩散 / OFT 离散） | 环境 A（flow loss，动作头另存） |
 | RL | RLinf `ddvla` | RLinf `openvla_flow` |
+
+## 7. 进度与下一步（2026-11-11 收工）
+
+**已完成（commit `0c12891`，只在 CPU 上验证过）**
+- `src/openvla_flow/` 全部代码 + 配置 + 三个启动入口（SFT / RL / 评测）+ 文档。
+- CPU 单测 87 项全过：`PYTHONPATH=src:RLinf RLinf/.venv/bin/python -m pytest -q tests/`。
+  其中 `tests/test_flow_policy.py` 覆盖了 PPO 最依赖的那条性质——rollout 采样的 log-prob 与
+  actor 用记录下来的 `chains`/`denoise_inds` 重算的 log-prob 逐位相等。
+- 环境 A 里 `openvla_flow.sft` 可以 import、头能构建（180M）。
+- 已确认 `sft_finetune_entry.py` 的两个字符串 patch 锚点在当前 `finetune.py` 里各出现一次。
+
+**没做（下次从这里接）**
+1. **SFT head-only 冒烟**（GPUs 0-3，约十几分钟）：确认 loss 下降、`action_head--*.pt` 落盘、
+   RLinf builder 能加载这个 checkpoint 目录。
+   ```bash
+   cd /mnt/workspace/data/jiangxu/ddvla-ppo
+   CUDA_VISIBLE_DEVICES=0,1,2,3 FLOW_HEAD=1 BACKBONE_LR=0 MAX_STEPS=50 SAVE_FREQ=50 \
+     GLOBAL_BATCH=32 RUN_NAME=flow-smoke-headonly bash scripts/launch/sft_libero4.sh flow
+   ```
+   注意冒烟也会写 SwanLab：`--wandb_project` 现为 `ddvla-ppo-sft`，要进 debug 项目得另加覆盖
+   （见下一条待办）。
+2. **全参数 SFT**：先用 4 卡测显存（grad ckpt 是否够），再定 8 卡还是 4 卡、`GLOBAL_BATCH`
+   （64 = 每卡 8）还是 32。跑 10k 步先看 loss 曲线，不够再续到 30k。
+   ```bash
+   CUDA_VISIBLE_DEVICES=0,1,2,3 GLOBAL_BATCH=32 MAX_STEPS=10000 SAVE_FREQ=1000 \
+     HEAD_LR=1e-4 BACKBONE_LR=1e-5 LR_SCHEDULE=cosine MIN_LR=1e-6 \
+     RUN_NAME=flow-libero4-$(date +%Y%m%d-%H%M%S) bash scripts/launch/sft_libero4.sh flow
+   ```
+3. **SFT checkpoint 评测**：`bash scripts/launch/eval_libero.sh <ckpt> flow spatial`，
+   挑一个成功率 50–60% 的当 RL 起点（和 DDVLA 线一样，起点要弱）。
+4. **RL 2 步冒烟**（GPUs 0-3）：第 0 次更新 ratio 必须精确为 1；测显存 / 各阶段耗时，并扫 lr
+   （1e-7 / 1e-6 / 1e-5）看一次更新后 |ratio−1|。**这是第一个真风险点**：ReinFlow 一个决策的
+   log-prob ≈ +50，ratio 对参数变化极敏感；必要时调 `logprob_scale`（配置里，默认 1.0）。
+5. **正式 ReinFlow PPO**：Spatial、64 env × 8 epoch、48 epoch、每 4 存 + 评测。
+6. 跑通后把 `docs/notes/backlog.md` 的已完成项和 `spatial_ppo_lessons.md` 式的经验补上。
+
+**待办 / 小坑**
+- `sft_libero4.sh` 的 SwanLab 项目写死在 `--wandb_project ddvla-ppo-sft`；冒烟想进
+  `ddvla-ppo-debug` 需要加一个 `WANDB_PROJECT` 环境变量（还没加）。
+- 全参数 SFT 每 1000 步存 ~15 GB/个（30k 步 ≈ 450 GB）；`runs/` 在共享盘，空间够但记得清理。
+- GPUs 4-7 是用户的 `gpu_keep.py`（2026-11-11 14:00 起），不要动；0-3 当时是空的。
+- SFT 起点是 `models/openvla-7b`（用户 2026-11-11 决定），不是 E0 的 5k/50k。
