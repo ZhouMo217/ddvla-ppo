@@ -1,13 +1,16 @@
 #!/bin/bash
-# E-1 / E0 SFT on the four LIBERO suites combined (libero_4_task_suites_no_noops), environment A.
+# SFT on the four LIBERO suites combined (libero_4_task_suites_no_noops), environment A.
 #
-#   usage: bash scripts/launch/sft_libero4.sh <ddvla|oft_discrete> [extra finetune.py args...]
+#   usage: bash scripts/launch/sft_libero4.sh <ddvla|oft_discrete|flow> [extra finetune.py args...]
 #
 #   ddvla         E0:  DDVLA discrete diffusion (actions randomly replaced by <mask>, CE on masked tokens)
 #   oft_discrete  E-1: OpenVLA-OFT discrete tokens, one parallel pass (action inputs zeroed, CE on all 56)
+#   flow          OpenVLA backbone + GR00T flow-matching head (src/openvla_flow). Not a discrete branch:
+#                 finetune.py's L1-regression path builds the head, and FLOW_HEAD=1 swaps in the flow
+#                 loss / split learning rates / (full-parameter) gradient checkpointing and saver.
 #
-# Both branches share code, data, base weights and every hyperparameter below; only the action
-# generation flag differs. Settings (override through the environment):
+# All branches share data, base weights and the settings below; the action generation differs. Settings
+# (override through the environment):
 #   CUDA_VISIBLE_DEVICES  GPUs to use (torchrun honours it); default: all GPUs on the machine
 #   GLOBAL_BATCH=64       total batch; per-GPU batch = GLOBAL_BATCH / #GPUs (no gradient accumulation:
 #                         finetune.py checks save/stop per micro batch, so accumulation > 1 saves repeatedly)
@@ -17,6 +20,16 @@
 #   LR_SCHEDULE=step      step: official MultiStepLR, x0.1 at DECAY_STEP (default 2/3 of MAX_STEPS)
 #                         cosine: linear warmup COSINE_WARMUP (default 5% of MAX_STEPS) then cosine to MIN_LR (5e-6)
 #   RUN_NAME              default: <branch>-libero4-<date>
+#   BASE_MODEL=~/openvla-7b  base weights copied into the run's base_model (all branches)
+#   flow branch only:
+#   USE_LORA=False        False (default): full-parameter training; True: LoRA as in the other branches
+#   HEAD_LR=1e-4          action head rate; LR defaults to it (the cosine schedule is relative to it)
+#   BACKBONE_LR=1e-5      0 freezes the backbone and runs its forward under no_grad (head-only smoke)
+#   GRADIENT_CHECKPOINTING=1  full-parameter only; needed to fit 7B + Adam states in 141 GB
+#   FLOW_ACTION_HORIZON=8 FLOW_STATE_DIM=8 FLOW_DENOISE_STEPS=4  action head shape
+#
+#   flow output: <run>/<run>--<step>_chkpt/ (full model + proprio_projector--*.pt + action_head--*.pt),
+#   loadable by RLinf's `model_type: openvla_flow` builder.
 #
 # Outputs: runs/sft/<RUN_NAME>/ (base_model/, checkpoints, train.log, versions.txt); SwanLab project ddvla-ppo-sft.
 set -e
@@ -26,36 +39,59 @@ ROOT=/mnt/workspace/data/jiangxu/ddvla-ppo
 DDVLA=$ROOT/third_party/DiscreteDiffusionVLA
 
 case $BRANCH in
-    ddvla)        GEN_FLAGS="--use_discrete_diffusion True --use_l1_regression False --use_diffusion False" ;;
-    oft_discrete) GEN_FLAGS="--use_discrete_diffusion False --use_l1_regression False --use_diffusion False" ;;
-    *) echo "unknown branch $BRANCH (expected ddvla or oft_discrete)" >&2; exit 1 ;;
+    ddvla)        GEN_FLAGS="--use_discrete_diffusion True --use_l1_regression False --use_diffusion False"
+                  DEFAULT_USE_LORA=True ;;
+    oft_discrete) GEN_FLAGS="--use_discrete_diffusion False --use_l1_regression False --use_diffusion False"
+                  DEFAULT_USE_LORA=True ;;
+    flow)         GEN_FLAGS="--use_discrete_diffusion False --use_l1_regression True --use_diffusion False"
+                  DEFAULT_USE_LORA=False
+                  export FLOW_HEAD=1 ;;
+    *) echo "unknown branch $BRANCH (expected ddvla, oft_discrete or flow)" >&2; exit 1 ;;
 esac
+USE_LORA=${USE_LORA:-$DEFAULT_USE_LORA}
 
 if [ -n "$CUDA_VISIBLE_DEVICES" ]; then
     NGPU=$(echo "$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | grep -c .)
 else
     NGPU=$(nvidia-smi -L | wc -l)
 fi
-GLOBAL_BATCH=${GLOBAL_BATCH:-64}
+if [ "$BRANCH" = flow ]; then
+    MAX_STEPS=${MAX_STEPS:-30000}
+    SAVE_FREQ=${SAVE_FREQ:-1000}
+    GLOBAL_BATCH=${GLOBAL_BATCH:-64}
+    LR=${LR:-1e-4}
+    LR_SCHEDULE=${LR_SCHEDULE:-cosine}
+    MIN_LR=${MIN_LR:-1e-6}
+    HEAD_LR=${HEAD_LR:-$LR}
+    BACKBONE_LR=${BACKBONE_LR:-1e-5}
+    GRADIENT_CHECKPOINTING=${GRADIENT_CHECKPOINTING:-1}
+    export HEAD_LR BACKBONE_LR GRADIENT_CHECKPOINTING
+    export FLOW_ACTION_HORIZON=${FLOW_ACTION_HORIZON:-8}
+    export FLOW_STATE_DIM=${FLOW_STATE_DIM:-8}
+    export FLOW_DENOISE_STEPS=${FLOW_DENOISE_STEPS:-4}
+else
+    MAX_STEPS=${MAX_STEPS:-50000}
+    SAVE_FREQ=${SAVE_FREQ:-5000}
+    GLOBAL_BATCH=${GLOBAL_BATCH:-64}
+    LR=${LR:-5e-4}
+    LR_SCHEDULE=${LR_SCHEDULE:-step}
+    MIN_LR=${MIN_LR:-5e-6}
+fi
 [ $((GLOBAL_BATCH % NGPU)) -eq 0 ] || { echo "GLOBAL_BATCH=$GLOBAL_BATCH not divisible by $NGPU GPUs" >&2; exit 1; }
 PER_GPU=$((GLOBAL_BATCH / NGPU))
-MAX_STEPS=${MAX_STEPS:-50000}
-SAVE_FREQ=${SAVE_FREQ:-5000}
-LR=${LR:-5e-4}
-LR_SCHEDULE=${LR_SCHEDULE:-step}
 DECAY_STEP=${DECAY_STEP:-$((MAX_STEPS * 2 / 3))}
 COSINE_WARMUP=${COSINE_WARMUP:-$((MAX_STEPS / 20))}
-MIN_LR=${MIN_LR:-5e-6}
 RUN_NAME=${RUN_NAME:-$BRANCH-libero4-$(date +%Y%m%d-%H%M%S)}
 RUN_DIR=$ROOT/runs/sft/$RUN_NAME
 mkdir -p $RUN_DIR
 
 # finetune.py rewrites config.json and copies its modeling files into --vla_path, so give each run its own
 # base directory: small files are real copies, the weight shards are symlinks to the shared base model.
+BASE_MODEL=${BASE_MODEL:-$ROOT/models/openvla-7b}
 BASE=$RUN_DIR/base_model
 if [ ! -d $BASE ]; then
     mkdir -p $BASE
-    for f in $ROOT/models/openvla-7b/*; do
+    for f in $BASE_MODEL/*; do
         case $f in
             *.safetensors) ln -s $f $BASE/ ;;
             *) cp $f $BASE/ ;;
@@ -65,6 +101,7 @@ fi
 
 source $ROOT/scripts/net_env.sh
 source $DDVLA/.venv/bin/activate
+export PYTHONPATH=$ROOT/src:$PYTHONPATH
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 # 16 per GPU on 4 H200 peaks near 130 of 141 GB (nvidia-smi, 2026-11-02 smoke); reduce fragmentation.
 export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
@@ -102,6 +139,10 @@ fi
     echo "DDVLA     $(git -C $DDVLA rev-parse HEAD)$(git -C $DDVLA diff --quiet || echo ' (dirty)')"
     echo "branch=$BRANCH gpus=${CUDA_VISIBLE_DEVICES:-all} ngpu=$NGPU per_gpu_batch=$PER_GPU global_batch=$GLOBAL_BATCH"
     echo "max_steps=$MAX_STEPS lr=$LR schedule=$LR_SCHEDULE decay_step=$DECAY_STEP cosine_warmup=$COSINE_WARMUP min_lr=$MIN_LR"
+    if [ "$BRANCH" = flow ]; then
+        echo "flow: use_lora=$USE_LORA head_lr=$HEAD_LR backbone_lr=$BACKBONE_LR grad_ckpt=$GRADIENT_CHECKPOINTING"
+        echo "flow: horizon=$FLOW_ACTION_HORIZON state_dim=$FLOW_STATE_DIM denoise_steps=$FLOW_DENOISE_STEPS base_model=$BASE_MODEL"
+    fi
     echo "extra: $*"
 } > $RUN_DIR/versions.txt
 cat $RUN_DIR/versions.txt
@@ -124,7 +165,8 @@ torchrun --standalone --nnodes 1 --nproc-per-node $NGPU $ROOT/scripts/launch/sft
     --save_freq $SAVE_FREQ \
     --save_latest_checkpoint_only False \
     --image_aug False \
-    --lora_rank 32 \
+    --use_lora $USE_LORA \
+    --lora_rank ${LORA_RANK:-32} \
     --wandb_project ddvla-ppo-sft \
     --run_id_override $RUN_NAME \
     "$@" 2>&1 | tee -a $RUN_DIR/train.log

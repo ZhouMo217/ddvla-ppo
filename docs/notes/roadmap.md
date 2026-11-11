@@ -60,7 +60,13 @@
 
 ### 3.3 starVLA + GR00T flow 头
 
-路线已定：在 RLinf 内实现，见 §4.1。
+路线已定：见 §4.1（2026-11-11 的条目改了代码位置与 SFT 归属）。
+
+**2026-11-11：flow 线开始实现**（用户“先更新路线图”之后）。计划见本次会话的计划文件，落地后补 `docs/notes/flow_line.md`：
+- 新包 `src/openvla_flow/`：`head.py`（starVLA v1.6 的 GR00T DiT 头移植 + `ExploreNoiseNet`）、`policy.py`（`model_type: openvla_flow`）、`build.py`、`rlinf_ext.py`；
+- SFT：`scripts/launch/sft_libero4.sh` 新分支 `flow`（环境 A，起点 `models/openvla-7b`，四 suite 联合，主干 1e-5 / 头 1e-4，余弦，每 500 步存）；
+- RL：`configs/libero_spatial_ppo_openvla_flow.yaml` + `scripts/launch/launch_flow.sh` + `eval_libero.sh` 的 `openvla_flow` 分支；
+- 顺序：CPU 单测（rollout logprob 与重算逐位相等）→ head-only SFT 冒烟 → 全参数 SFT → RL 2 步冒烟 → Spatial ReinFlow PPO。
 
 ### 3.4 DDVLA Spatial 全量 PPO run1（2026-11-05 19:25 启动）
 
@@ -114,9 +120,9 @@ run2（4 个 epoch，lr 1e-6）接 run3（44 个 epoch，KL 自适应 lr）：`r
 - **B. 在 starVLA 里自写 Prismatic VLM 模块 + framework，同时改 RLinf 封装**：保留 OpenVLA 主干。工作量：大，而且没有官方 baseline。
 - **C. RLinf 原生 GR00T N1.5**：ReinFlow 现成（`noise_method: reinflow`），但主干是 Eagle，也不是 OpenVLA。工作量：最小。
 
-~~等用户选（见 §5）。~~ **已定（2026-11-05，用户）：都不选。代码都在 RLinf 仓库里实现**，不用 starVLA 的 trainer，也不装 starVLA 包。见 §4.1。
+~~等用户选（见 §5）。~~ **已定（2026-11-05，用户）：都不选。代码都在 RLinf 仓库里实现**，不用 starVLA 的 trainer，也不装 starVLA 包。见 §4.1。（**已作废 2026-11-11**：代码位置与 SFT 归属改由 §4.1 末尾的条目决定。）
 
-### 4.1 flow 线实现方案（RLinf 内，2026-11-05）
+### 4.1 flow 线实现方案（RLinf 内，2026-11-05；代码位置与 SFT 已由本节末尾 2026-11-11 的条目取代）
 
 - **主干**：保留 OpenVLA（Prismatic + Llama-2 7B），复用 RLinf `openvla_oft` 和我们 `ddvla` 策略的输入构造（2 张图、proprio、按 suite 反归一化）。
 - **动作头**：从 starVLA v1.6 抄 GR00T 动作头（MIT 许可，源码只读放在 `third_party/starVLA`）。
@@ -126,10 +132,17 @@ run2（4 个 epoch，lr 1e-6）接 run3（44 个 epoch，KL 自适应 lr）：`r
 - **RL**：ReinFlow 噪声网络直接用 RLinf 的 `ExploreNoiseNet`（`rlinf/models/embodiment/modules/explore_noise_net.py`）。
   - 噪声注入和 log-prob 参照 RLinf GR00T 的 `noise_method: reinflow`（`gr00t_n1d5/gr00t_action_model.py:85-99,186-326,348-385`）。
   - value head 用 RLinf 的 `ValueHead`。
-- **在 RLinf 里新增**：一个模型类型（暂名 `openvla_flow`，代码放 RLinf 的 `rlinf/models/embodiment/` 下）、一份 PPO 配置。
-- **SFT**：也在 RLinf 里做，接到 `rlinf/workers/sft/fsdp_vla_sft_worker.py`。
+- ~~**在 RLinf 里新增**：一个模型类型（暂名 `openvla_flow`，代码放 RLinf 的 `rlinf/models/embodiment/` 下）、一份 PPO 配置。~~（**已作废 2026-11-11**：代码放本仓库 `src/openvla_flow/`，见本节末尾。）
+- ~~**SFT**：也在 RLinf 里做，接到 `rlinf/workers/sft/fsdp_vla_sft_worker.py`。~~（**已作废 2026-11-11**：SFT 用环境 A 的 `finetune.py`，见本节末尾。）
   - 数据用本地 RLDS，复用 prismatic 的 RLDS 管线（环境 B 有 tensorflow 2.15）。
   - 超参参照 `libero_sft_openpi.yaml`。
+
+**2026-11-11（用户）：flow 线代码位置与 SFT 归属**
+- 代码放 `src/openvla_flow/`，与 `src/ddvla_ppo/` **平级的新包**（同一个 ddvla-ppo 仓库，共用 `configs/`、`scripts/`、`tests/`、venv）。RL 侧仍用 `RLINF_EXT_MODULE=openvla_flow.rlinf_ext` 注册 `model_type: openvla_flow`，**不改 RLinf 源码**；这条线暂不作为 RLinf 的 PR 上游。
+- SFT 走**环境 A** 的 `vla-scripts/finetune.py`，经 `scripts/launch/sft_finetune_entry.py` 的 exec+patch 接入（`FLOW_HEAD=1`）：不改 DDVLA 源码，`--use_l1_regression True` 借用现成的动作头构建/优化器/存盘路径。
+  - 原因：RLinf 没有 OpenVLA 的 SFT 数据管线（`fsdp_vla_sft_worker.build_dataloader` 对未知 `model_type` 直接 KeyError，要新写 RLDS dataloader/collator/sharding）；环境 A 的 4-suite RLDS、proprio、q99 归一化、checkpoint 格式（merged model + `proprio_projector--*.pt` + `action_head--*.pt`）都是现成的，且与 DDVLA 线共用同一套 SFT 工具。
+- SFT 起点（用户）：`models/openvla-7b` 原始权重，不用 E0 的 5k/50k 合并权重。
+- 实验顺序（助手按计划整理，见 `docs/notes/flow_line.md`）：GR00T DiT 头 + RLinf 策略 + 配置/启动脚本 → head-only SFT 冒烟 → 全参数 4-suite SFT（主干 1e-5 / 头 1e-4，余弦，每 500 步存）→ Spatial ReinFlow PPO。
 
 ## 5. 还没和用户确认的细节
 

@@ -10,8 +10,12 @@ Environment A only (``third_party/DiscreteDiffusionVLA/.venv``), launched by ``s
    keep DDVLA's own ``--lr_warmup_steps`` at 0 (its manual warmup would override the schedule).
 2. SwanLab instead of wandb (``wandb.init/log`` calls are forwarded; ``--wandb_entity`` is ignored).
 3. A one-line source fix so the E-1 branch (``--use_discrete_diffusion False``) can load the model (see main).
+4. With ``FLOW_HEAD=1`` (branch ``flow`` in ``sft_libero4.sh``), the OpenVLA + GR00T flow head from
+   ``src/openvla_flow``: the action head class, the flow-matching loss, separate backbone/head
+   learning-rate groups, and (with ``--use_lora False``) gradient checkpointing plus a full-model
+   saver. ``--use_l1_regression True`` makes finetune.py take its external-action-head path.
 
-The three options above are consumed here; every other argument goes to DDVLA's draccus parser.
+The options above are consumed here; every other argument goes to DDVLA's draccus parser.
 """
 
 import math
@@ -100,10 +104,19 @@ def main() -> None:
     src = src.replace(
         anchor, "    model_config = AutoConfig.from_pretrained(cfg.vla_path, trust_remote_code=True)\n" + anchor
     )
+    # finetune.py only supports LoRA. The flow branch also allows full-parameter training
+    # (BACKBONE_LR > 0); that needs this assert gone and a full-model saver (see below).
+    use_lora = peek_arg("use_lora", "True").lower() in ("true", "1")
+    if os.environ.get("FLOW_HEAD") == "1" and not use_lora:
+        assert src.count('    assert cfg.use_lora, "Only LoRA fine-tuning is supported. Please set --use_lora=True!"\n') == 1, (
+            "finetune.py changed: re-check the use_lora patch in sft_finetune_entry.py"
+        )
+        src = src.replace(
+            '    assert cfg.use_lora, "Only LoRA fine-tuning is supported. Please set --use_lora=True!"\n', ""
+        )
     ft = types.ModuleType("ddvla_finetune")
     ft.__file__ = path
     exec(compile(src, path, "exec"), ft.__dict__)
-
     ext_config = {"lr_schedule": schedule, "cosine_warmup_steps": warmup, "min_lr": min_lr, "argv": sys.argv[1:]}
     ft.wandb = SwanLabAsWandb(ext_config)
 
@@ -116,6 +129,39 @@ def main() -> None:
             return LambdaLR(optimizer, factor)
 
         ft.MultiStepLR = cosine_factory
+
+    if os.environ.get("FLOW_HEAD") == "1":
+        # OpenVLA backbone + GR00T flow head (src/openvla_flow). Only the four symbols below change;
+        # `--use_l1_regression True` makes finetune.py build/optimize/save our head on its L1 path.
+        from openvla_flow import sft as flow_sft
+
+        ft.L1RegressionActionHead = flow_sft.FlowActionHeadSFT
+        ft.ProprioProjector = flow_sft.record_module_class(ft.ProprioProjector)
+        ft.AdamW = flow_sft.grouped_adamw
+        ft.run_forward_pass = flow_sft.run_flow_forward_pass
+        if not use_lora:
+            ft.save_training_checkpoint = flow_sft.save_checkpoint_full
+
+        if os.environ.get("GRADIENT_CHECKPOINTING", "1") == "1":
+            original_wrap_ddp = ft.wrap_ddp
+
+            def wrap_ddp_with_checkpointing(module, *args, **kwargs):
+                # Only the VLA (a HF PreTrainedModel) supports it; the head and projector do not.
+                if hasattr(module, "gradient_checkpointing_enable"):
+                    module.gradient_checkpointing_enable()
+                return original_wrap_ddp(module, *args, **kwargs)
+
+            ft.wrap_ddp = wrap_ddp_with_checkpointing
+
+        print(
+            "[finetune_entry] flow head: lr head={} backbone={} proj={} grad_ckpt={}".format(
+                os.environ.get("HEAD_LR", base_lr),
+                os.environ.get("BACKBONE_LR", "1e-5"),
+                os.environ.get("PROJ_LR", "head"),
+                os.environ.get("GRADIENT_CHECKPOINTING", "1"),
+            ),
+            flush=True,
+        )
 
     print(f"[finetune_entry] lr_schedule={schedule} cosine_warmup_steps={warmup} min_lr={min_lr} "
           f"max_steps={max_steps} learning_rate={base_lr}", flush=True)

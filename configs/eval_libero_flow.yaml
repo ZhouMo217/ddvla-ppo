@@ -1,0 +1,104 @@
+# flow 线评测配置：与 eval_libero.yaml 相同，只把 rollout.model 换成 openvla_flow（OpenVLA + GR00T flow 头）。
+# 由 scripts/launch/eval_libero.sh 的 flow 分支调用；suite / 权重 / 环境数仍从那里覆盖。
+#
+# 与 DDVLA 评测的差别：
+#   - 动作生成是确定性 4 步 Euler（noise_method: reinflow 的噪声网保留但不注入，do_sample=False）；
+#   - 动作头与 proprio 投影器由 ddvla 的 finetune.py 另存（action_head--*.pt / proprio_projector--*.pt），
+#     builder 从 checkpoint 目录读取；PPO checkpoint 的 full_weights.pt 里两者都在。
+defaults:
+  - env/libero_spatial@env.eval
+  - model/openvla_oft@rollout.model
+  - override hydra/job_logging: stdout
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  searchpath:
+    - file://${oc.env:EMBODIED_PATH}/config/
+
+cluster:
+  num_nodes: 1
+  component_placement:
+    # Physical GPU ids or "all"; set by eval_libero.sh from GPUS (RLinf ignores an outer CUDA_VISIBLE_DEVICES).
+    env,rollout: ${oc.env:DDVLA_EVAL_GPUS,all}
+
+runner:
+  task_type: embodied_eval
+  logger:
+    log_path: "../results"
+    project_name: ddvla-ppo-eval
+    experiment_name: "eval_libero_flow"
+    logger_backends: ["tensorboard"]
+  max_epochs: 1
+  max_steps: -1
+  only_eval: True
+  val_check_interval: -1
+  save_interval: -1
+  resume_dir: null
+  ckpt_path: null
+
+env:
+  group_name: "EnvGroup"
+  eval:
+    task_suite_name: libero_spatial
+    rollout_epoch: 1
+    total_num_envs: 96
+    group_size: 1
+    auto_reset: True
+    ignore_terminations: False
+    use_fixed_reset_state_ids: True
+    is_eval: True
+    max_episode_steps: 256
+    max_steps_per_rollout_epoch: 1536
+    num_steps_wait: 10
+    reset_gripper_open: True
+    skip_intermediate_renders: True
+    init_params:
+      ignore_done: True
+    video_cfg:
+      save_video: False
+
+rollout:
+  sampling_params:
+    do_sample: True
+    temperature_train: 1.0
+    # <= 0: deterministic Euler (do_sample=False in the rollout worker).
+    temperature_eval: -1.0
+    top_k: -1
+    top_p: 1.0
+    repetition_penalty: 1.0
+    max_new_tokens: 56
+  group_name: "RolloutGroup"
+  generation_backend: "huggingface"
+  enable_offload: False
+  pipeline_stage_num: 1
+  model:
+    model_type: "openvla_flow"
+    model_path: ???
+    precision: "bf16"
+    unnorm_key: libero_spatial_no_noops
+    unnorm_by_task: True
+    action_dim: 7
+    num_action_chunks: 8
+    num_images_in_input: 2
+    use_proprio: True
+    proprio_dim: 8
+    max_prompt_length: 128
+    center_crop: False
+    image_preprocess: rlinf
+    value_type: chunk_level
+    add_value_head: False
+    is_lora: False
+    attn_implementation: "sdpa"
+    # --- flow / ReinFlow（必须与训练时一致，否则 strict load_state_dict 失败）---
+    denoise_steps: 4
+    # Only affects log-probs (not used by deterministic evaluation); keep it equal to training.
+    logprob_scale: 1.0
+    noise_method: "reinflow"
+    noise_logvar_range: [0.08, 0.16]
+    noise_hidden_dims: [128, 64]
+    head_hidden_size: 1024
+    head_num_layers: 16
+    head_dropout: 0.2
+    head_num_target_vision_tokens: 32

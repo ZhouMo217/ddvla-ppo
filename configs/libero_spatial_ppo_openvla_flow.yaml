@@ -1,0 +1,205 @@
+# flow 线：OpenVLA 主干 + GR00T flow-matching 头，ReinFlow PPO，只在 LIBERO-Spatial 上训练。
+# 由 configs/libero_spatial_ppo_ddvla.yaml 派生；动作生成从离散 K 轮改成 4 步 Euler + ReinFlow 噪声网，
+# 其余（观测构造、proprio、按 suite 反归一化、GAE/chunk_level 聚合）与 DDVLA 线一致，两条线可直接对比。
+# 起点是 scripts/launch/sft_libero4.sh flow 产出的 checkpoint（full model + proprio_projector + action_head）。
+defaults:
+  - env/libero_130@env.train
+  - env/libero_130@env.eval
+  - model/openvla_oft@actor.model
+  - hybrid_engines/fsdp@actor.fsdp_config
+  - weight_syncer/patch_syncer@weight_syncer
+  - override hydra/job_logging: stdout
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  searchpath:
+    - file://${oc.env:EMBODIED_PATH}/config/
+
+cluster:
+  num_nodes: 1
+  # RLinf ignores an outer CUDA_VISIBLE_DEVICES; pick physical GPU ids here (FLOW_TRAIN_GPUS, e.g. 4-7).
+  component_placement:
+    actor,env,rollout: ${oc.env:FLOW_TRAIN_GPUS,0-7}
+
+runner:
+  task_type: embodied
+  logger:
+    log_path: "../results"
+    project_name: ddvla-ppo
+    experiment_name: "spatial_ppo_openvla_flow"
+    logger_backends: ["tensorboard", "swanlab"]
+  max_epochs: 2
+  max_steps: -1
+  only_eval: False
+  val_check_interval: -1
+  # Smoke runs must not save; set e.g. 4 for the real run.
+  save_interval: -1
+  resume_dir: null
+  ckpt_path: null
+
+algorithm:
+  normalize_advantages: True
+  kl_penalty: kl
+  group_size: 1
+  # One decision = one 8-step chunk: the 4 Euler steps of the chosen denoise index contribute one
+  # Gaussian per action element (8 x 7 = 56), summed into one path log-prob before the ratio.
+  reward_type: chunk_level
+  logprob_type: chunk_level
+  entropy_type: chunk_level
+  adv_type: gae
+  loss_type: actor_critic
+  loss_agg_func: "token-mean"
+  bootstrap_type: standard
+  kl_beta: 0.0
+  entropy_bonus: 0
+  clip_ratio_high: 0.2
+  clip_ratio_low: 0.2
+  # Symmetric clip only (dVLA-RL); RLinf's embodied actor defaults clip_ratio_c to 3.0 when absent.
+  clip_ratio_c: null
+  update_epoch: 1
+  value_clip: 0.2
+  huber_delta: 10.0
+  gamma: 0.99
+  gae_lambda: 0.95
+
+env:
+  group_name: "EnvGroup"
+  train:
+    total_num_envs: 64
+    rollout_epoch: 8
+    group_size: ${algorithm.group_size}
+    # LIBERO-Spatial = libero_130 tasks 0-9 (ddvla_ppo.libero_suites.LIBERO_130_TASK_IDS).
+    task_id_filter: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    task_weights: null
+    use_ordered_reset_state_ids: False
+    max_episode_steps: 256
+    max_episode_steps_by_suite: {libero_spatial: 256}
+    max_steps_per_rollout_epoch: 256
+    auto_reset: False
+    ignore_terminations: False
+    use_rel_reward: True
+    reward_coef: 1.0
+    num_steps_wait: 10
+    reset_gripper_open: True
+    skip_intermediate_renders: True
+    video_cfg:
+      save_video: False
+  eval:
+    total_num_envs: 8
+    task_id_filter: [0]
+    max_episode_steps: 256
+    max_steps_per_rollout_epoch: 256
+    auto_reset: False
+    ignore_terminations: False
+    is_eval: True
+    skip_intermediate_renders: True
+    video_cfg:
+      save_video: False
+
+rollout:
+  sampling_params:
+    do_sample: True
+    temperature_train: 1.0
+    # <= 0 makes the evaluation path call predict_action_batch(do_sample=False): deterministic Euler,
+    # no Gaussian injected, so evaluation is a pure ODE solve.
+    temperature_eval: -1.0
+    top_k: -1
+    top_p: 1.0
+    repetition_penalty: 1.0
+    max_new_tokens: 56
+  group_name: "RolloutGroup"
+  generation_backend: "huggingface"
+  enable_offload: True
+  pipeline_stage_num: 1
+  model:
+    model_path: ${actor.model.model_path}
+    precision: bf16
+
+actor:
+  group_name: "ActorGroup"
+  training_backend: "fsdp"
+  # Must equal the rollout forward batch (total_num_envs / rollout workers / pipeline stages = 64 / 8 / 1):
+  # bf16 results depend on the GEMM batch size (docs/notes/backlog.md, approx_kl 0.22 vs exactly 0).
+  micro_batch_size: 8
+  # Decision slots per optimizer step; same budget as the DDVLA Spatial line (4096 slots = 4 updates/step).
+  global_batch_size: 4096
+  seed: 1234
+  enable_offload: True
+
+  model:
+    model_type: "openvla_flow"
+    # SFT output of scripts/launch/sft_libero4.sh flow (a `<run>--<step>_chkpt` directory).
+    model_path: "/path/to/flow-sft-checkpoint"
+    # fp32 master weights for the whole model (backbone + head + noise net); FSDP mixed precision
+    # still computes in bf16. The flow head's log-probs and Euler steps were SFT-trained in bf16 but
+    # PPO's ratio check wants the stable path (docs/notes/ppo_training_explained.md).
+    precision: "fp32"
+    action_dim: 7
+    num_action_chunks: 8
+    value_type: chunk_level
+    unnorm_key: libero_spatial_no_noops
+    unnorm_by_task: True
+    num_images_in_input: 2
+    use_proprio: True
+    proprio_dim: 8
+    center_crop: False
+    max_prompt_length: 128
+    add_value_head: True
+    # Value loss trains only the value head, not the shared 7B backbone (as in the DDVLA line).
+    detach_critic_input: True
+    is_lora: False
+
+    # --- flow / ReinFlow ---
+    denoise_steps: 4
+    # PPO ratio scale: 1.0 = the raw chunk-level sum (RLinf GR00T's reinflow path).
+    logprob_scale: 1.0
+    noise_method: "reinflow"
+    noise_logvar_range: [0.08, 0.16]
+    noise_hidden_dims: [128, 64]
+    head_hidden_size: 1024
+    head_num_layers: 16
+    head_dropout: 0.2
+    head_num_target_vision_tokens: 32
+
+  optim:
+    # Starting point copied from the DDVLA Spatial line (1e-6 + adaptive lr); the flow path's log-prob
+    # scale differs, so the first smoke must measure |ratio-1| after one update before a long run.
+    lr: 1.0e-6
+    adaptive_lr:
+      enabled: True
+      target: 0.08
+      band: 1.5
+      factor: 1.5
+      min_lr: 1.0e-8
+      max_lr: 2.0e-6
+      lr_from_config_on_start: False
+    value_lr: 2.0e-3
+    adam_beta1: 0.9
+    adam_beta2: 0.95
+    adam_eps: 1.0e-08
+    weight_decay: 0.01
+    clip_grad: 1.0
+    critic_warmup_steps: 0
+    lr_scheduler: constant
+    lr_warmup_steps: 0
+
+  fsdp_config:
+    strategy: "fsdp"
+    gradient_checkpointing: True
+    mixed_precision:
+      param_dtype: bf16
+      reduce_dtype: bf16
+      buffer_dtype: bf16
+    # RLinf adds these only for its built-in OpenVLA types; the DiT blocks and the two small heads
+    # need their own entries.
+    wrap_policy:
+      transformer_layer_cls_to_wrap: ["LlamaDecoderLayer"]
+      module_classes_to_wrap: ["VisionTransformer", "PrismaticProjector", "ProprioProjector", "BasicTransformerBlock", "ExploreNoiseNet", "ValueHead"]
+
+reward:
+  use_reward_model: False
+
+critic:
+  use_critic_model: False

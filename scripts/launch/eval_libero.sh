@@ -1,18 +1,20 @@
 #!/bin/bash
 # LIBERO 标准协议评测（环境 B，经 RLinf）：每个 suite 10 任务 × 50 个初始状态 = 500 个 episode。
 #
-#   usage: bash scripts/launch/eval_libero.sh <checkpoint_dir> <ddvla|oft_discrete> [suite ...]
+#   usage: bash scripts/launch/eval_libero.sh <checkpoint_dir> <ddvla|oft_discrete|flow> [suite ...]
 #     suite: spatial object goal 10（默认四个都评）
 #
 #   ddvla         E0 / E1：<mask> 输入，K=NUM_STEPS（默认 2），按 TEMP 采样（默认 1.0，DDVLA 官方评测的做法）
 #   oft_discrete  E-1：动作位置输入置零，K=1，贪心（OpenVLA-OFT 离散 token 评测的做法）
+#   flow          flow 线：OpenVLA + GR00T flow 头，确定性 NUM_STEPS 步 Euler（默认 4；noise_method 保留
+#                 ReinFlow 噪声网但不注入）。用 configs/eval_libero_flow.yaml。
 #
 # 环境变量：
 #   GPUS=all          物理 GPU 编号（如 4-7）或 all；RLinf 不看外部的 CUDA_VISIBLE_DEVICES，不要设它
 #   NUM_ENVS=96       并行环境数，须能被 GPU 数×PIPE_STAGES 整除（4 卡实测 96 比 192 快）
 #   提速开关默认全开：4 卡 spatial 评测循环 15:00 → 4:09，成功率在噪声内（2026-11-04，见 docs/notes/eval_speed.md）；
 #   设 FAST_SETTLE=0 FAST_SCHED=0 HARD_RESET=True PIPE_STAGES=1 可回到 RLinf 原始行为
-#   NUM_STEPS / TEMP  覆盖去噪轮数与采样温度（TEMP<=0 为贪心）
+#   NUM_STEPS / TEMP  覆盖去噪轮数与采样温度（TEMP<=0 为贪心）；flow 分支 NUM_STEPS 是 Euler 步数（默认 4）
 #   VOCAB=bins        bins：只在 256 个动作 bin 上采样（action_vocab_only=True）；full：全词表（DDVLA 原行为）
 #   CHOICE_TEMP=1.0   位置选择的 Gumbel 噪声强度（DDVLA 为 1.0；0 = 按置信度确定性地选位置）
 #   PPO_CKPT=<.../checkpoints/global_step_N/actor/model_state_dict/full_weights.pt>
@@ -42,24 +44,36 @@ if [ -n "${CUDA_VISIBLE_DEVICES+x}" ]; then
     echo "CUDA_VISIBLE_DEVICES is ignored by RLinf; choose GPUs with GPUS=<a-b|all> and unset CUDA_VISIBLE_DEVICES" >&2
     exit 1
 fi
+EVAL_CONFIG=eval_libero
+EVAL_MODULE=ddvla_ppo.eval_embodied
+MODEL_EXT=ddvla_ppo.rlinf_ext
 case $BRANCH in
     ddvla)        ACTION_INPUT=mask;  NUM_STEPS=${NUM_STEPS:-2}; TEMP=${TEMP:-1.0} ;;
     oft_discrete) ACTION_INPUT=zeros; NUM_STEPS=${NUM_STEPS:-1}; TEMP=${TEMP:--1} ;;
-    *) echo "unknown branch $BRANCH (expected ddvla or oft_discrete)" >&2; exit 1 ;;
+    flow)         ACTION_INPUT=zeros; NUM_STEPS=${NUM_STEPS:-4}; TEMP=${TEMP:--1}
+                  EVAL_CONFIG=eval_libero_flow; EVAL_MODULE=openvla_flow.eval_embodied
+                  MODEL_EXT=openvla_flow.rlinf_ext ;;
+    *) echo "unknown branch $BRANCH (expected ddvla, oft_discrete or flow)" >&2; exit 1 ;;
 esac
-case ${VOCAB:-bins} in
-    bins) VOCAB_ONLY=True ;;
-    full) VOCAB_ONLY=False ;;
-    *) echo "unknown VOCAB=$VOCAB (expected bins or full)" >&2; exit 1 ;;
-esac
-CHOICE_TEMP=${CHOICE_TEMP:-1.0}
+if [ "$BRANCH" = flow ]; then
+    # The flow model ignores the discrete-decode knobs; it needs its Euler step count instead.
+    MODEL_FLAGS="rollout.model.denoise_steps=$NUM_STEPS"
+else
+    case ${VOCAB:-bins} in
+        bins) VOCAB_ONLY=True ;;
+        full) VOCAB_ONLY=False ;;
+        *) echo "unknown VOCAB=$VOCAB (expected bins or full)" >&2; exit 1 ;;
+    esac
+    CHOICE_TEMP=${CHOICE_TEMP:-1.0}
+    MODEL_FLAGS="rollout.model.action_input=$ACTION_INPUT rollout.model.num_denoise_steps=$NUM_STEPS rollout.model.action_vocab_only=$VOCAB_ONLY +rollout.model.choice_temperature=$CHOICE_TEMP"
+fi
 PPO_FLAGS=""
 if [ -n "$PPO_CKPT" ]; then
     PPO_CKPT=$(realpath $PPO_CKPT)
     [ -f "$PPO_CKPT" ] || { echo "PPO_CKPT not found: $PPO_CKPT" >&2; exit 1; }
     # Must match the training config's actor.model so the state dict keys line up (strict load_state_dict):
     # PPO_LORA_RANK=32 for the LoRA runs (libero4 / libero10), 0 for full-parameter runs (libero_spatial).
-    PPO_LORA_RANK=${PPO_LORA_RANK:-32}
+    if [ "$BRANCH" = flow ]; then PPO_LORA_RANK=${PPO_LORA_RANK:-0}; else PPO_LORA_RANK=${PPO_LORA_RANK:-32}; fi
     if [ "$PPO_LORA_RANK" = 0 ]; then
         LORA_FLAGS="rollout.model.is_lora=False"
     else
@@ -80,7 +94,7 @@ source $ROOT/scripts/net_env.sh
 source $ROOT/RLinf/.venv/bin/activate
 export EMBODIED_PATH=$ROOT/RLinf/examples/embodiment
 export PYTHONPATH=$ROOT/src:$ROOT/RLinf:$PYTHONPATH
-export RLINF_EXT_MODULE=ddvla_ppo.rlinf_ext
+export RLINF_EXT_MODULE=$MODEL_EXT
 export ROBOT_PLATFORM=LIBERO LIBERO_TYPE=standard
 export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa LIBGL_ALWAYS_SOFTWARE=1
 export LP_NUM_THREADS=${LP_NUM_THREADS:-1} OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} MKL_NUM_THREADS=${MKL_NUM_THREADS:-1}
@@ -94,8 +108,8 @@ if [ "${FAST_SCHED:-1}" = 1 ]; then LOOP_EPISODES=$(( (500 + NUM_ENVS - 1) / NUM
 {
     echo "ddvla-ppo $(git -C $ROOT rev-parse HEAD)$(git -C $ROOT diff --quiet || echo ' (dirty)')"
     echo "RLinf     $(git -C $ROOT/RLinf rev-parse HEAD)"
-    echo "checkpoint=$CKPT branch=$BRANCH action_input=$ACTION_INPUT num_steps=$NUM_STEPS temperature_eval=$TEMP"
-    echo "vocab=${VOCAB:-bins} action_vocab_only=$VOCAB_ONLY choice_temperature=$CHOICE_TEMP"
+    echo "checkpoint=$CKPT branch=$BRANCH num_steps=$NUM_STEPS temperature_eval=$TEMP"
+    echo "config=$EVAL_CONFIG branch=$BRANCH model_flags=$MODEL_FLAGS"
     echo "ppo_ckpt=${PPO_CKPT:-none} ppo_lora_rank=${PPO_LORA_RANK:-n/a} precision=${PRECISION:-bf16}"
     echo "fast_settle=${FAST_SETTLE:-1} fast_sched=${FAST_SCHED:-1} hard_reset=${HARD_RESET:-False} pipe_stages=${PIPE_STAGES:-2}"
     echo "gpus=$DDVLA_EVAL_GPUS num_envs=$NUM_ENVS suites=$SUITES"
@@ -128,8 +142,8 @@ for s in $SUITES; do
     echo "=== $SUITE (max_episode_steps=$MAX) -> $D"
     [ -n "$TIMING" ] && export DDVLA_EVAL_TIMING_DIR=$D/timing
     DDVLA_EVAL_EPISODES_DIR=$D/episodes DDVLA_EVAL_SUITE=$SUITE \
-    python -m ddvla_ppo.eval_embodied \
-        --config-path $ROOT/configs --config-name eval_libero \
+    python -m $EVAL_MODULE \
+        --config-path $ROOT/configs --config-name $EVAL_CONFIG \
         runner.logger.log_path=$D \
         env.eval.task_suite_name=$SUITE \
         env.eval.total_num_envs=$NUM_ENVS \
@@ -139,11 +153,8 @@ for s in $SUITES; do
         rollout.model.model_path=$CKPT \
         rollout.model.precision=${PRECISION:-bf16} \
         rollout.model.unnorm_key=${SUITE}_no_noops \
-        rollout.model.action_input=$ACTION_INPUT \
-        rollout.model.num_denoise_steps=$NUM_STEPS \
         rollout.sampling_params.temperature_eval=$TEMP \
-        rollout.model.action_vocab_only=$VOCAB_ONLY \
-        +rollout.model.choice_temperature=$CHOICE_TEMP \
+        $MODEL_FLAGS \
         +env.eval.init_params.hard_reset=${HARD_RESET:-False} \
         $PPO_FLAGS \
         2>&1 | tee $D/run.log
