@@ -4,7 +4,7 @@
 采样词表（`action_vocab_only`，backlog 第 8 条）和 PPO 用的去噪步数 K（backlog 第 9 条 “K=2 起点质量”）；
 并顺带复现 DDVLA 官方评测设置（K=12、全词表、温度 1.0 采样）。
 
-启动：`bash scripts/launch/eval_matrix_e0.sh <E0 checkpoint>`，两条队列并行（a：GPU 0–3，b：GPU 4–7），
+启动：`bash scripts/launch/eval_matrix_e0.sh <E0 checkpoint>`（该脚本已于 2026-11-12 清理，下面是当时做法），两条队列并行（a：GPU 0–3，b：GPU 4–7），
 每组 4 个 suite × 500 episode。每次评测用自己的私有 Ray（`DDVLA_RAY_TMPDIR`，见 `src/ddvla_ppo/eval_embodied.py`）。
 
 ## 解码的三处随机性（`src/ddvla_ppo/decoding.py`）

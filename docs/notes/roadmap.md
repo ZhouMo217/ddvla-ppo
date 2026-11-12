@@ -26,7 +26,7 @@
 - 2026-11-05（用户）：DDVLA 在 Spatial 上的 RL 用**全参数**更新，actor lr 用 RLinf 官方 π0 spatial PPO 的 **5e-6**。
   - 原因：和官方配置对齐，也和 flow 那条线（全量）一致，两条线才能对比。
   - 代价：每步权重同步 18–60 s（3 步诊断 `logs/diag_full.log`）；边训边评可能显存不够，到时先测峰值，不够就改成训练完再评。
-- 2026-11-05（用户）：RL 起点要弱，目标成功率约 50–60%。先在 Spatial 上扫 E0 的 5k–50k checkpoint（`scripts/launch/sweep_e0_spatial.sh`）来选。
+- 2026-11-05（用户）：RL 起点要弱，目标成功率约 50–60%。先在 Spatial 上扫 E0 的 5k–50k checkpoint（`scripts/launch/sweep_e0_spatial.sh`，脚本已于 2026-11-12 清理）来选。
   - 第 0 步（原始 openvla-7b）走不了 ddvla 路径：没有 proprio 投影器，`<mask>` 也没训过。所以最早能评的是 5k。
   - 如果 5k 也很高，就要更早存 checkpoint，或者用少量数据做 SFT。
 - 2026-11-05（用户）：下一个实验是 **OpenVLA 风格的 VLM 主干 + GR00T 风格的 flow matching 动作头，通过 starVLA 实现**，然后做 ReinFlow PPO。动作头**不自己写**，用 starVLA 现成的；RLinf 里已经有 `rlinf/models/embodiment/starvla`。
@@ -42,7 +42,7 @@
 
 ### 3.1 E0 Spatial 扫描（2026-11-05 16:35 启动）
 
-`bash scripts/launch/sweep_e0_spatial.sh`：两条队列，每条 4 张 GPU（0-3 / 4-7），每个 checkpoint 评 500 个 episode。
+`bash scripts/launch/sweep_e0_spatial.sh`（已清理）：两条队列，每条 4 张 GPU（0-3 / 4-7），每个 checkpoint 评 500 个 episode。
 - 第一次跑时，10k 和 20k 加载失败：多个进程同时写 HF 的动态模块缓存。已经加了“先逐个 checkpoint 串行预热缓存”，重跑时会跳过已经出结果的 checkpoint。
 - 已出结果：5k = 83.6%，已经高于 50–60% 的目标。如果更早的 checkpoint 都没有，就要从头 SFT，每 500–1000 步存一次。
 - 结果：`runs/eval/E0-sweep-spatial-<k>k/summary.txt`
@@ -113,6 +113,10 @@ run2（4 个 epoch，lr 1e-6）接 run3（44 个 epoch，KL 自适应 lr）：`r
 其余 23 个 run 目录（旧 bf16 的 run2/run3、resume4c/resume6、50k fp16 原 run、E1 联合 run、各种 stub）
 连同 15 个训练日志删除，释放约 5.1 TB（`runs/` 6.2 TB → 1.1 TB）。第二轮（同一用户指示）又删了 `runs/diag`（旧 run 的 KL trace）、
 `runs/ab_parity`（2026-11-02 的 A/B 对拍产物）和 73 个失效的 eval 目录 —— `runs/eval` 只剩 SFT 的证据和上面两个 run 的评测。
+2026-11-12 还清理了 `scripts/`：GPU keeper 相关（`maint/{keeper_after_run,restore_keeper_1to7,eval_5k_fp16_with_keeper}.sh`）
+和一次性实验入口（`launch/{chain_eval50k_then_run3,fp16_smoke_then_run,platform_50k_fp16_resume24,
+platform_50k_fp16_uniform_from32,platform_5k_fp16_run,sweep_e0_spatial,eval_matrix_e0}.sh`）删除；
+保留 `launch.sh`、`launch_flow.sh`、`eval_libero.sh`、`sft_libero4.sh`（+ entry）、`eval_watch.sh`、`train_with_eval*.sh`。
 远端 SwanLab 同步删了 11 个 run
 （ddvla-ppo 9 个 + ddvla-ppo-debug 2 个，`scripts/maint/swanlab_cleanup.py` 里是这次的清单），
 保留 `spatial_ddvla_e0-5k_fp16_96ep`、`spatial_ddvla_e0-50k_fp16_taskw4x5_resume24` 和两个 SFT run。

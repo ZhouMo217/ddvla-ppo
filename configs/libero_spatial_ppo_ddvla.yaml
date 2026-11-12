@@ -1,6 +1,6 @@
 # E1-spatial：DDVLA 路径 PPO，只在 LIBERO-Spatial 上训练，全参数更新（2026-11-05 用户决定：最短 suite、全量、对齐 RLinf 官方 π0 spatial PPO 的 lr 5e-6）。
 # 由 libero10_ppo_ddvla.yaml 派生，改动：任务范围（libero_130 的 0-9）、步数上限 256、is_lora False、actor lr 5e-6、
-# critic warm-up 16 个优化步（= 4 个训练步）。起点 model_path 由 E0 spatial 扫描（scripts/launch/sweep_e0_spatial.sh）选定后覆盖。
+# critic warm-up 16 个优化步（= 4 个训练步）。起点 model_path 由 E0 spatial 扫描选定后覆盖（扫描脚本已于 2026-11-12 清理，结果见 roadmap §3.1）。
 defaults:
   - env/libero_130@env.train
   - env/libero_130@env.eval
