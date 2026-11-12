@@ -1,4 +1,8 @@
-"""Delete smoke / interrupted SwanLab runs (list approved by the user 2026-11-06).
+"""Delete retired SwanLab runs (list approved by the user 2026-11-12; the 2026-11-06 list was executed then).
+
+Kept: ``spatial_ddvla_e0-5k_fp16_96ep`` (weak SFT start, 96 epochs), the ``resume24`` run (good SFT start up
+to step 32) and both SFT runs in ``ddvla-ppo-sft``. Everything below belongs to run directories deleted from
+``runs/`` on 2026-11-12.
 
 Dry run (default) only prints what matches; ``--delete`` deletes. Each run is matched by run id AND name, so
 a stale id can never delete a different run.
@@ -13,25 +17,19 @@ import swanlab
 WORKSPACE = "ZhouMo217"
 TO_DELETE = {
     "ddvla-ppo": {
-        "8ap9v94hninsk33w5nnhc": "libero_spatial_ppo_ddvla_pilot",
-        "5j9lwk8kfnnydv7jiolvt": "libero_spatial_ppo_ddvla_pilot",
-        "oxltntvuenog1l528yh7f": "libero_spatial_ppo_ddvla_pilot",
-        "oe20928j2y4x36e7kovnq": "libero_spatial_ppo_ddvla_pilot",
-        "90enwahq479q0qr4gemjh": "libero4_ppo_ddvla_lr1e-5",
-        "21873n0juyrhqr4vuux1b": "libero10_ppo_ddvla_lr1e-5",
-        "9runirpavgmwsuepvg5t1": "spatial_smoke",
-        "wkhs7lvkym6ghawfxonix": "spatial_smoke2_detach",
-        "tkvpjyimupdcyfbwhqyj2": "spatial_smoke3_fp32",
-        "71scsm2qddfvi3dmuhl0w": "spatial_smoke3_fp32",
-        "spl3jwxz33hk9sasu32rx": "spatial_ddvla_e0-5k_full_run1",
-        "71c6rnlcj0m49uitp86c3": "spatial_ddvla_e0-50k_full_adaptive",
+        "s801lyoaflyiqlnm98l3o": "spatial_ddvla_e0-5k_run3_from48_fp16",
+        "vo00b4cs9hr4x4jgmooqg": "spatial_ddvla_e0-50k_fp16_taskw4x5_resume6",
+        "k0q5pmnd4ko2wrneyianx": "spatial_ddvla_e0-50k_fp16_taskw4x5_resume4c",
+        "ur9s33dtwmu6xkqnt1neu": "spatial_ddvla_e0-50k_fp16_taskw4x5",
+        "oy4cdgyis9dbmkjrzletm": "spatial_ddvla_e0-50k_full_fixed3.3e-7_4gpu",
+        "hrnu3h6a6t56ed0hotnsw": "spatial_ddvla_e0-50k_full_adaptive_4gpu",
+        "nn2jss0ker8rs14embi07": "spatial_ddvla_e0-5k_full_adaptive_run3",
+        "ur99vk91p7khmqrx6xm73": "spatial_ddvla_e0-5k_full_lr1e-6_run2",
+        "trvzms8mb5r4wmoi6xt4g": "libero4_ppo_ddvla",
     },
-    "ddvla-ppo-sft": {
-        "86ptxeldlw1o14lkwgzdc": "ft+smoke-ddvla",
-        "ppzierf2ojiwu7hs3p95n": "ft+smoke-ddvla",
-        "qgfa048yy4p89d9pdwfdd": "ft+smoke-oft",
-        "79vaiou8l039l5be0wsfg": "ft+smoke-oft",
-        "q0u1475s2z8xyro7wlz5x": "ft+E0-ddvla-libero4-20261103-1432",
+    "ddvla-ppo-debug": {
+        "2kypo7gxrpw5wsv1zewi9": "smoke_fp16_taskw_lr1.0e-6",
+        "fwxspsz5xr28cg1jmgbqq": "smoke_fp16_taskw_lr1.0e-6",
     },
 }
 

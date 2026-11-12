@@ -11,8 +11,11 @@
 | E0 SFT（DDVLA，四 suite 联合，5 万步，K=2，仅动作 bin） | 95.5–95.7%；K=1/2/4/8/12 与 greedy 都在噪声内 | `eval_matrix_e0.md` |
 | E1 run1（四 suite 联合 PPO，LoRA r32，lr 3e-5，200 步） | step 80–200 平均 95.4–95.8%，没有提升；approx_kl ≈0.1 偏高 | `ppo_training_explained.md` |
 | E1 LIBERO-10（LoRA，lr 1e-5，512 条轨迹/步） | 只跑 1 步就停了：critic warm-up 50 个优化步占了大半预算 | 下文 2026-11-05 |
+| E0 5k 弱起点，fp16 PPO（Spatial，96 epoch，`20261111-054323`） | **step 80 = 99.8%**（单次 500 局），64/76 = 99.4%，48 = 99.0%，96 = 98.2%；曲线 4→40 epoch 87.4→99.2，之后在 99% 平台 | 本文 §3.6 |
+| E0 50k 好起点，fp16 PPO（Spatial，resume 至 step 32，`20261110-124056`） | step 32 = 99.0%（单次），step 28 = 97.8% | 本文 §3.6 |
 
 结论：起点已经 95%+，RL 几乎没有提升空间。所以改成从弱起点出发、在单个短 suite 上做 RL。
+（2026-11-12 更新：弱起点这条线已经做到 99.8%，见 §3.6。）
 
 ## 2. 决策记录
 
@@ -95,6 +98,22 @@
 run2（4 个 epoch，lr 1e-6）接 run3（44 个 epoch，KL 自适应 lr）：`runs/libero_spatial_ppo_ddvla-20261105-212143`。
 - 最终 checkpoint epoch 48：Spatial **97.3%**（3×500 局）。起点 E0 5k 为 84.1%，提升 13.2 个点，与 E0 50k SFT（96.6–97.0）持平。
 - 曲线逐 checkpoint 的数字、配置演变与经验，见 `spatial_ppo_lessons.md`。
+
+### 3.6 Spatial PPO 最终结果与清理（2026-11-12）
+
+两条 fp16 Spatial PPO 结果（都是单次 500 局评测，评测噪声约 ±0.65）：
+
+| run | 起点 | 预算 | 结果 |
+|---|---|---|---|
+| `runs/libero_spatial_ppo_ddvla-20261111-054323` | E0 5k（弱，84%） | 96 epoch，fp16，uniform task | 4→40 epoch 87.4→99.2；48=99.0，64=99.4，76=99.4，**80=99.8**，96=98.2 |
+| `runs/libero_spatial_ppo_ddvla-20261110-124056` | E0 50k（好，~97%） | resume 至 step 32 | 28=97.8，**32=99.0** |
+
+2026-11-12（用户）清理：只保留上面两个 run（96ep 那个精简到 step 40/48/64/80/96 五个 checkpoint）、
+两个 SFT run（`runs/sft/`）、`runs/eval`（618 MB，文档里数字的证据）与 `runs/{diag,ab_parity}`；
+其余 23 个 run 目录（旧 bf16 的 run2/run3、resume4c/resume6、50k fp16 原 run、E1 联合 run、各种 stub）
+连同 15 个训练日志删除，释放约 5.1 TB（`runs/` 6.2 TB → 1.1 TB）。远端 SwanLab 同步删了 11 个 run
+（ddvla-ppo 9 个 + ddvla-ppo-debug 2 个，`scripts/maint/swanlab_cleanup.py` 里是这次的清单），
+保留 `spatial_ddvla_e0-5k_fp16_96ep`、`spatial_ddvla_e0-50k_fp16_taskw4x5_resume24` 和两个 SFT run。
 
 ## 4. starVLA / GR00T 调研（2026-11-05）
 
