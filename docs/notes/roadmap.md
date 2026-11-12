@@ -111,7 +111,9 @@ run2（4 个 epoch，lr 1e-6）接 run3（44 个 epoch，KL 自适应 lr）：`r
 2026-11-12（用户）清理：只保留上面两个 run（96ep 那个精简到 step 40/48/64/80/96 五个 checkpoint）、
 两个 SFT run（`runs/sft/`）、`runs/eval`（618 MB，文档里数字的证据）与 `runs/{diag,ab_parity}`；
 其余 23 个 run 目录（旧 bf16 的 run2/run3、resume4c/resume6、50k fp16 原 run、E1 联合 run、各种 stub）
-连同 15 个训练日志删除，释放约 5.1 TB（`runs/` 6.2 TB → 1.1 TB）。远端 SwanLab 同步删了 11 个 run
+连同 15 个训练日志删除，释放约 5.1 TB（`runs/` 6.2 TB → 1.1 TB）。第二轮（同一用户指示）又删了 `runs/diag`（旧 run 的 KL trace）、
+`runs/ab_parity`（2026-11-02 的 A/B 对拍产物）和 73 个失效的 eval 目录 —— `runs/eval` 只剩 SFT 的证据和上面两个 run 的评测。
+远端 SwanLab 同步删了 11 个 run
 （ddvla-ppo 9 个 + ddvla-ppo-debug 2 个，`scripts/maint/swanlab_cleanup.py` 里是这次的清单），
 保留 `spatial_ddvla_e0-5k_fp16_96ep`、`spatial_ddvla_e0-50k_fp16_taskw4x5_resume24` 和两个 SFT run。
 

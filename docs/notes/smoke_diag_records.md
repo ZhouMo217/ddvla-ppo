@@ -1,6 +1,6 @@
-# 冒烟与诊断记录（产物已清理，2026-11-05）
+# 冒烟与诊断记录（产物已清理，2026-11-05 与 2026-11-12）
 
-这些运行只用于验证或排查，结论都已写进本文和其他 notes。运行目录、checkpoint、KL 逐 mini-batch 记录、日志已于 2026-11-05 删除，以下数字是删除前从中抄出的。
+这些运行只用于验证或排查，结论都已写进本文和其他 notes。运行目录、checkpoint、KL 逐 mini-batch 记录、日志已于 2026-11-05 删除，以下数字是删除前从中抄出的。2026-11-12 又做了一次清理：`runs/diag` 与 `runs/ab_parity` 全部删除，旧 PPO run（含 E1 run1/run2、LIBERO-10）及其评测也删了；现在 `runs/` 下只剩两个 PPO run、两个 SFT run 和 SFT 相关的评测结果（见 roadmap §3.6）。
 KL 汇总口径：`runs/diag/kltrace-*` 中每个 mini-batch 跨 8 卡、跳过全被 mask 的 micro-batch 求平均。`mb k` 表示本训练步第 k 次参数更新之前（mb0 之前没有更新过）。
 
 ## 1. DDVLA Spatial 全量 PPO 冒烟（2026-11-05，起点 E0 5k，lr 5e-6，64 env × 8 轮，每步 4 次更新）
@@ -78,8 +78,7 @@ KL 汇总口径：`runs/diag/kltrace-*` 中每个 mini-batch 跨 8 卡、跳过�
 | `runs/eval/speed-*`（5 个）、日志 `speed_*` | 11-04 | 评测提速对照（96 env 基线、settle、调度、两段流水、192 env） | `eval_speed.md` |
 | `runs/eval/E0-sweep-spatial-{10k,20k,25k}` | 11-05 | 扫描中途失败或被取消（HF 动态模块缓存竞争），没有结果。已出结果的保留：5k 83.6%，**15k 95.4%，30k 97.2%** | roadmap §3.1 |
 
-保留不删：
-- 正式训练：E1 run1 `libero4_ppo_ddvla-20261104-201934`（291 GB，含多个 checkpoint）、E1 run2 `-20261105-133518`、LIBERO-10 `libero10_ppo_ddvla-20261105-154617` 及其 KL 记录 `runs/diag/kltrace-libero10-1105-1546`；
-- 所有 SFT 产物；
-- `runs/ab_parity`；
-- 其余评测结果。
+保留不删（2026-11-12 清理后）：
+- 两个 PPO run：`runs/libero_spatial_ppo_ddvla-20261110-124056`（好 SFT 起点到 step 32）和 `...-20261111-054323`（弱 SFT 起点 96 epoch，checkpoint 精简到 40/48/64/80/96）；
+- 所有 SFT 产物（`runs/sft/`）；
+- SFT 相关的评测结果，以及上面两个 run 的评测；本文其它引用的运行目录、`runs/diag/kltrace-*`、`runs/ab_parity` 均已于 2026-11-12 删除，结论只保留在文档里。
