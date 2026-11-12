@@ -1,0 +1,98 @@
+11-11 05:43 watching /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323 every 4 steps, base /mnt/workspace/data/jiangxu/ddvla-ppo/runs/sft/E0-ddvla-libero4-20261103-1435/E0-ddvla-libero4-20261103-1435--5000_chkpt, suites spatial, lora rank 0
+11-11 06:35 step 4: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_4/actor/model_state_dict/full_weights.pt
+11-11 06:48 step 4: mean over suites  87.4%
+    libero_spatial    437/500  =  87.4%
+    mean over suites  87.4%
+11-11 07:20 step 8: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_8/actor/model_state_dict/full_weights.pt
+11-11 07:32 step 8: mean over suites  86.4%
+    libero_spatial    432/500  =  86.4%
+    mean over suites  86.4%
+11-11 08:04 step 12: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_12/actor/model_state_dict/full_weights.pt
+11-11 08:16 step 12: mean over suites  87.6%
+    libero_spatial    438/500  =  87.6%
+    mean over suites  87.6%
+11-11 08:47 step 16: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_16/actor/model_state_dict/full_weights.pt
+11-11 09:00 step 16: mean over suites  91.6%
+    libero_spatial    458/500  =  91.6%
+    mean over suites  91.6%
+11-11 09:31 step 20: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_20/actor/model_state_dict/full_weights.pt
+11-11 09:42 step 20: mean over suites  94.8%
+    libero_spatial    474/500  =  94.8%
+    mean over suites  94.8%
+11-11 10:10 step 24: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_24/actor/model_state_dict/full_weights.pt
+11-11 10:21 step 24: mean over suites  94.4%
+    libero_spatial    472/500  =  94.4%
+    mean over suites  94.4%
+11-11 10:47 step 28: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_28/actor/model_state_dict/full_weights.pt
+11-11 11:00 step 28: mean over suites  96.4%
+    libero_spatial    482/500  =  96.4%
+    mean over suites  96.4%
+11-11 11:24 step 32: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_32/actor/model_state_dict/full_weights.pt
+11-11 11:37 step 32: mean over suites  97.0%
+    libero_spatial    485/500  =  97.0%
+    mean over suites  97.0%
+11-11 12:02 step 36: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_36/actor/model_state_dict/full_weights.pt
+11-11 12:21 step 36: mean over suites  98.8%
+    libero_spatial    494/500  =  98.8%
+    mean over suites  98.8%
+11-11 12:36 step 40: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_40/actor/model_state_dict/full_weights.pt
+11-11 12:52 step 40: mean over suites  99.2%
+    libero_spatial    496/500  =  99.2%
+    mean over suites  99.2%
+11-11 13:12 step 44: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_44/actor/model_state_dict/full_weights.pt
+11-11 13:24 step 44: mean over suites  97.6%
+    libero_spatial    488/500  =  97.6%
+    mean over suites  97.6%
+11-11 13:49 step 48: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_48/actor/model_state_dict/full_weights.pt
+11-11 14:00 step 48: mean over suites  99.0%
+    libero_spatial    495/500  =  99.0%
+    mean over suites  99.0%
+11-11 14:24 step 52: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_52/actor/model_state_dict/full_weights.pt
+11-11 14:39 step 52: mean over suites  98.8%
+    libero_spatial    494/500  =  98.8%
+    mean over suites  98.8%
+11-11 15:00 step 56: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_56/actor/model_state_dict/full_weights.pt
+11-11 15:12 step 56: mean over suites  98.4%
+    libero_spatial    492/500  =  98.4%
+    mean over suites  98.4%
+11-11 15:34 step 60: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_60/actor/model_state_dict/full_weights.pt
+11-11 15:46 step 60: mean over suites  98.8%
+    libero_spatial    494/500  =  98.8%
+    mean over suites  98.8%
+11-11 16:09 step 64: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_64/actor/model_state_dict/full_weights.pt
+11-11 16:22 step 64: mean over suites  99.4%
+    libero_spatial    497/500  =  99.4%
+    mean over suites  99.4%
+11-11 16:43 step 68: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_68/actor/model_state_dict/full_weights.pt
+11-11 17:00 step 68: mean over suites  99.0%
+    libero_spatial    495/500  =  99.0%
+    mean over suites  99.0%
+11-11 17:20 step 72: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_72/actor/model_state_dict/full_weights.pt
+11-11 17:31 step 72: mean over suites  98.8%
+    libero_spatial    494/500  =  98.8%
+    mean over suites  98.8%
+11-11 17:54 step 76: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_76/actor/model_state_dict/full_weights.pt
+11-11 18:05 step 76: mean over suites  99.4%
+    libero_spatial    497/500  =  99.4%
+    mean over suites  99.4%
+11-11 18:26 step 80: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_80/actor/model_state_dict/full_weights.pt
+11-11 18:40 step 80: mean over suites  99.8%
+    libero_spatial    499/500  =  99.8%
+    mean over suites  99.8%
+11-11 19:01 step 84: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_84/actor/model_state_dict/full_weights.pt
+11-11 19:13 step 84: mean over suites  99.0%
+    libero_spatial    495/500  =  99.0%
+    mean over suites  99.0%
+11-11 19:35 step 88: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_88/actor/model_state_dict/full_weights.pt
+11-11 19:46 step 88: mean over suites  99.0%
+    libero_spatial    495/500  =  99.0%
+    mean over suites  99.0%
+11-11 20:08 step 92: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_92/actor/model_state_dict/full_weights.pt
+11-11 20:19 step 92: mean over suites  98.6%
+    libero_spatial    493/500  =  98.6%
+    mean over suites  98.6%
+11-11 20:43 step 96: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261111-054323/spatial_ddvla_e0-5k_fp16_96ep/checkpoints/global_step_96/actor/model_state_dict/full_weights.pt
+11-11 20:53 step 96: mean over suites  98.2%
+    libero_spatial    491/500  =  98.2%
+    mean over suites  98.2%
+11-11 20:53 training finished and nothing left to evaluate

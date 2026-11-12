@@ -1,0 +1,53 @@
+{
+  "suites": {
+    "libero_spatial": {
+      "episodes": 500,
+      "successes": 485,
+      "success_rate": 0.97,
+      "complete": true,
+      "per_task": {
+        "0": {
+          "successes": 50,
+          "episodes": 50
+        },
+        "1": {
+          "successes": 48,
+          "episodes": 50
+        },
+        "2": {
+          "successes": 49,
+          "episodes": 50
+        },
+        "3": {
+          "successes": 50,
+          "episodes": 50
+        },
+        "4": {
+          "successes": 44,
+          "episodes": 50
+        },
+        "5": {
+          "successes": 49,
+          "episodes": 50
+        },
+        "6": {
+          "successes": 49,
+          "episodes": 50
+        },
+        "7": {
+          "successes": 49,
+          "episodes": 50
+        },
+        "8": {
+          "successes": 49,
+          "episodes": 50
+        },
+        "9": {
+          "successes": 48,
+          "episodes": 50
+        }
+      }
+    }
+  },
+  "mean_success_rate": 0.97
+}

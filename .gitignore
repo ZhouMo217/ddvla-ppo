@@ -1,4 +1,4 @@
-# 上游仓库：各自独立的 git，固定 revision 记录在方案 §17
+# 上游仓库（各自独立 git；固定 revision 见 README「上游版本」）
 /RLinf/
 /third_party/
 
@@ -8,11 +8,23 @@
 /logs/
 /runs/
 
-# 论文 PDF 等二进制参考资料
+# 论文 PDF（版权原因不进仓库；arXiv 编号见 README）
 /docs/*.pdf
+
+# 结果：只提交小体积的图、表、评测摘要（见 results/README.md）；整目录的原始产物仍在 runs/
+/results/**/swanlog/
+/results/**/tensorboard/
 
 # Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 .venv*/
+.pytest_cache/
+.ruff_cache/
+
+# 编辑器 / 工具
+.DS_Store
+.ipynb_checkpoints/
+.claude/
+*.swanlab

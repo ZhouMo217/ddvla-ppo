@@ -1,108 +1,126 @@
-# ddvla-ppo：OpenVLA 系离散扩散 VLA 的 PPO 后训练
+# ddvla-ppo
 
-在 DDVLA（OpenVLA 系离散扩散 VLA）上，参照 dVLA-RL 实现去噪路径 PPO，接入 RLinf，在 LIBERO 四个 suite 上验证。方案、实验矩阵与验收标准见 `docs/OpenVLA离散扩散-PPO项目规划与实验方案.md`（下称“方案”）。
+在 **OpenVLA** 系 VLA 上做 **PPO 后训练**，两条线：
 
-## 目录
+1. **DDVLA（离散扩散动作解码）**：参照 dVLA-RL 做去噪路径 PPO，接进 [RLinf](https://github.com/RLinf/RLinf)，在 LIBERO-Spatial 上从弱 SFT 起点（84%）做到 **99.8%**。
+2. **OpenVLA + GR00T flow 头 + ReinFlow**：保留 OpenVLA 主干、换成 GR00T N1.5 的 flow-matching 动作头，用 ReinFlow 的状态相关噪声网做探索。代码与 CPU 单测已完成，**尚未跑 GPU 实验**（`docs/notes/flow_line.md`）。
 
-```
-ddvla-ppo/                      # 本仓库（git）
-├── README.md                   # 本文件：目录索引与环境使用说明
-├── docs/
-│   ├── OpenVLA离散扩散-PPO项目规划与实验方案.md
-│   └── notes/                  # ddvla_decoding_notes.md（解码代码阅读）、backlog.md（待办备忘录）、roadmap.md（路线与决策记录，先读这个）、smoke_diag_records.md（冒烟与诊断结论，产物已删）、spatial_ppo_lessons.md（Spatial 全量 PPO 经验报告）
-├── src/ddvla_ppo/              # 本项目模型适配器、解码、目标函数；经 RLINF_EXT_MODULE 注册进 RLinf
-├── configs/                    # 本项目 Hydra 配置（pilot、E0/E1/E2），继承 RLinf 的 env/model 默认配置
-├── scripts/
-│   ├── net_env.sh              # 代理、PyPI 镜像、uv/HF 缓存路径；所有脚本先 source 它
-│   ├── setup/                  # 环境安装、系统库、模型与数据下载
-│   ├── smoke/                  # 冒烟测试
-│   ├── bench/                  # 性能基准（CPU 渲染吞吐）
-│   ├── diag/                   # 一次性诊断（权重同步比对、bf16 batch 一致性）
-│   └── launch/                 # 训练/评测一键入口
-│       ├── launch.sh           #   RLinf PPO（环境 B）：bash scripts/launch/launch.sh <config> [覆盖]
-│       ├── sft_libero4.sh      #   E-1/E0 四 suite SFT（环境 A）：bash scripts/launch/sft_libero4.sh <ddvla|oft_discrete>
-│       └── sft_finetune_entry.py  # SFT 入口：包装 DDVLA finetune.py（余弦开关、SwanLab、E-1 修补）
-│
-│   以下不进本仓库 git（见 .gitignore）：
-├── RLinf/                      # 上游仓库（独立 git，固定 revision 见方案 §17）；环境 B .venv、环境 C .venv-openvla
-├── third_party/
-│   ├── DiscreteDiffusionVLA/   # 上游仓库（libero 分支）；环境 A .venv
-│   └── LIBERO/                 # 上游仓库，仅环境 A 使用
-├── models/  data/              # 权重与演示数据（scripts/setup/download_assets.sh）
-├── logs/                       # 安装与下载日志、依赖清单 env{A,B,C}_freeze.txt
-└── runs/<名字>-<时间>/          # 每次训练/冒烟的输出（日志、checkpoint、配置快照）
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="results/figures/spatial_ppo_curves_dark.png">
+  <img alt="LIBERO-Spatial success rate per epoch: the E0 5k (84%) start reaches 99.8% at epoch 80; the E0 50k (97%) start reaches 99.0% at step 32" src="results/figures/spatial_ppo_curves_light.png">
+</picture>
 
-uv、Python 解释器、uv/HF 缓存放在用户目录 `/mnt/workspace/data/jiangxu/` 的隐藏目录里，与其他项目共用；三个 venv 的划分原因见方案 §4.3。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="results/figures/start_vs_final_dark.png">
+  <img alt="Dumbbell chart: RL start vs final success rate for three runs (84.1 to 97.3, 96.8 to 99.0, 84.2 to 99.8)" src="results/figures/start_vs_final_light.png">
+</picture>
 
-## 每次开新终端
+## 结果
 
-```bash
-source /mnt/workspace/data/jiangxu/ddvla-ppo/scripts/net_env.sh   # 代理、京东 PyPI 镜像、uv/HF 缓存路径
-```
+LIBERO-Spatial，每点 500 个 episode（10 任务 × 50 初始状态），单次评测，评测噪声约 ±0.65。
 
-然后按用途激活一个环境（同一时刻只激活一个；切换时直接 source 另一个即可）：
-
-| 环境 | 激活命令 | 工作目录 | 用来做什么 |
+| 实验 | 起点 | 预算 | Spatial 成功率 |
 |---|---|---|---|
-| A：DDVLA 官方参考 | `source /mnt/workspace/data/jiangxu/ddvla-ppo/third_party/DiscreteDiffusionVLA/.venv/bin/activate` | `third_party/DiscreteDiffusionVLA` | DDVLA SFT（E0）、官方 LIBERO 评测，作为输出与 log-prob 对齐基准 |
-| B：RLinf + DDVLA | `source /mnt/workspace/data/jiangxu/ddvla-ppo/RLinf/.venv/bin/activate` | `RLinf` | 模型适配、rollout/重算、PPO（E1/E2）；官方 OpenVLA-OFT 冒烟 |
-| C：原生 OpenVLA | `source /mnt/workspace/data/jiangxu/ddvla-ppo/RLinf/.venv-openvla/bin/activate` | `RLinf` | 原生 OpenVLA SFT 与评测（E-1） |
+| E0 SFT（DDVLA，四 suite 联合，5 万步） | — | — | 95.5–95.7%（E-1 OFT 离散：95.2%） |
+| DDVLA PPO run3（bf16，全参数） | E0 5k（84.2%） | 48 epoch | 97.3% |
+| **DDVLA PPO（fp16，uniform task）** | E0 5k（84.2%） | 96 epoch | **99.8%**（epoch 80；64/76 = 99.4，96 = 98.2） |
+| DDVLA PPO（fp16，好起点） | E0 50k（96.8%） | 到 step 32 | 99.0% |
 
-## 常用命令
+训练/评测曲线与每步的 KL、ratio、lr 见 [`results/`](results/README.md)；决策过程、失败的尝试与原因见 [`docs/notes/roadmap.md`](docs/notes/roadmap.md)。
 
-```bash
-# A：DDVLA 官方 LIBERO-Spatial 评测（参数见 LIBERO.md 与 scripts/eval_libero_object_batch.sh）
-cd /mnt/workspace/data/jiangxu/ddvla-ppo/third_party/DiscreteDiffusionVLA
-python experiments/robot/libero/run_libero_eval.py \
-    --pretrained_checkpoint <ckpt> --task_suite_name libero_spatial --center_crop True ...
+## 仓库结构
 
-# A：DDVLA SFT（参照 finetune.sh，把 dataset_name 换成 libero_spatial_no_noops）
-torchrun --standalone --nnodes 1 --nproc-per-node <N> vla-scripts/finetune.py \
-    --vla_path /mnt/workspace/data/jiangxu/ddvla-ppo/models/openvla-7b \
-    --data_root_dir /mnt/workspace/data/jiangxu/ddvla-ppo/data/modified_libero_rlds \
-    --dataset_name libero_spatial_no_noops --use_discrete_diffusion True ...
-
-# B：官方 OpenVLA-OFT GRPO 短程冒烟（2 轮，输出到 runs/smoke_oft_grpo_<时间>/）
-bash /mnt/workspace/data/jiangxu/ddvla-ppo/scripts/smoke/smoke_rlinf_oft_grpo.sh 2
-
-# 任意环境：CPU 渲染的 LIBERO 冒烟，不占 GPU
-MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa python /mnt/workspace/data/jiangxu/ddvla-ppo/scripts/smoke/libero_sim_smoke.py
+```
+ddvla-ppo/
+├── src/ddvla_ppo/        # DDVLA 策略、批量解码、KL 自适应 lr、任务权重等；经 RLINF_EXT_MODULE 注册进 RLinf
+├── src/openvla_flow/     # OpenVLA + GR00T flow 头：SFT 胶水、RLinf 策略（ReinFlow）、模型构建
+├── configs/              # Hydra 配置（DDVLA PPO / flow PPO / 两个评测配置）
+├── scripts/
+│   ├── launch/           # 入口：launch.sh、launch_flow.sh、sft_libero4.sh、eval_libero.sh、eval_watch.sh
+│   ├── setup/            # 三个环境的安装脚本、系统库、下载
+│   ├── diag/ bench/      # 一次性诊断与基准（bf16 噪声地板、ckpt diff、KL 汇总、画图）
+│   └── smoke/            # 冒烟与 A/B 对拍脚本
+├── tests/                # CPU 单测（87 项）
+├── results/              # README 里的图、表与评测摘要（小体积，见其 README）
+└── docs/                 # 方案、路线图、解码笔记、PPO 讲解、经验报告、flow 线设计
 ```
 
-有 GPU 时渲染用 `MUJOCO_GL=egl`；RLinf 跑训练前先 `ray status`，`ray stop` 会停掉整机的 Ray。
+**不在本仓库**（见 `.gitignore`）：上游 `RLinf/`、`third_party/{DiscreteDiffusionVLA,starVLA,LIBERO}`、权重 `models/`、RLDS 数据 `data/`、`runs/`（每个 checkpoint 约 113 GB）、论文 PDF。
 
-## 实验日志：SwanLab
+## 上游版本
 
-不用 wandb。RLinf 配置里用 `runner.logger.logger_backends: ["tensorboard", "swanlab"]`；DDVLA 等直接调用 wandb 的脚本，在入口处用 `sys.modules["wandb"] = swanlab`（即 `import swanlab as wandb`）替换。API key 由 `scripts/net_env.sh` 从共享盘上的私有文件 `/mnt/workspace/data/jiangxu/.secrets/swanlab.env`（`SWANLAB_API_KEY`，权限 600，不进 git）读入。环境 A 受 protobuf 3.20 约束装的是 swanlab 0.6.1，环境 B/C 为 0.10.3。
-
-## 模型与数据（`scripts/setup/download_assets.sh`）
-
-| 路径 | 内容 | 用于 |
+| 仓库 | revision | 用途 |
 |---|---|---|
-| `models/openvla-7b` | OpenVLA 7B 基础权重 | E-1、E0 的 SFT 起点 |
-| `models/openvla-7b-finetuned-libero-spatial` | 官方原生 OpenVLA Spatial SFT | 调试阶段 Spatial 上的原生参照（不能作四 suite 的 E-1） |
-| `models/Openvla-oft-SFT-libero-spatial-traj1` | RLinf 文档用的 OFT Spatial SFT | 环境 B 冒烟 |
-| `data/modified_libero_rlds/libero_{spatial,object,goal,10}_no_noops` | LIBERO 四 suite 演示（RLDS，约 10GB） | 两条 SFT 分支（正式实验四 suite 联合，调试用 spatial） |
+| RLinf | `c50c60b4` | 训练框架（环境 B） |
+| DiscreteDiffusionVLA | `d2efbc4` | DDVLA 官方实现 / SFT 训练器（环境 A） |
+| starVLA | `61ea142` | GR00T flow 头来源（MIT，只读了 `model/modules/action_model/`） |
+| LIBERO | `8f1084e` | 仿真环境 |
 
-DDVLA 作者尚未公开权重（GitHub issue #2/#5/#6/#7 均未回复），E0 需要自己按 `finetune.sh` 训练。
+安装：`bash scripts/setup/install_envB_rlinf.sh` 会 clone/安装 RLinf；DDVLA 与 starVLA 直接 `git clone` 到 `third_party/` 并切到上表 revision。
 
-## 换 notebook / 云平台任务
+## 环境
 
-1. 共享盘挂载在同一路径 `/mnt/workspace/data/jiangxu`（venv 内写死了绝对路径）；
-2. 使用已装好系统库的自定义镜像；否则先运行 `bash /mnt/workspace/data/jiangxu/ddvla-ppo/scripts/setup/install_sys_deps.sh`（apt 系统库，1—3 分钟）；
-3. NVIDIA 驱动不低于 570。
-
-venv、Python 解释器、uv、模型都不用重装。
-
-## 重装
-
-环境 B 和 C 必须先后装，不能同时跑（RLinf `install.sh` 会原地修改并还原 `RLinf/pyproject.toml`）；环境 A 可以与它们并行。
+三个 venv，按用途分开（DDVLA 依赖 `torch 2.2` 与 moojink 的 transformers 分支，RLinf 依赖 `torch 2.11`）：环境 A = DDVLA 官方 + SFT 训练器；环境 B = RLinf + DDVLA 适配器 + flow 线；环境 C = 原生 OpenVLA（历史遗留，E-1 之后没再用）。
 
 ```bash
-bash scripts/setup/install_envA_ddvla_ref.sh > logs/install_envA.log 2>&1
-bash scripts/setup/install_envB_rlinf.sh     > logs/install_envB.log 2>&1
-bash scripts/setup/install_envC_openvla.sh   > logs/install_envC.log 2>&1
+bash scripts/setup/install_envA_ddvla_ref.sh
+bash scripts/setup/install_envB_rlinf.sh      # 与 C 不能同时装（RLinf 的 install.sh 会改 pyproject）
+bash scripts/setup/install_sys_deps.sh        # OSMesa 等系统库（EGL 在本机 mjr_readPixels 会 abort）
+bash scripts/setup/download_assets.sh         # openvla-7b 权重、LIBERO RLDS 数据
 ```
 
-依赖清单在 `logs/env{A,B,C}_freeze.txt`。
+所有脚本先 `source scripts/net_env.sh`（代理、PyPI 镜像、uv/HF 缓存路径、SwanLab key）。这些路径写死在脚本里，换机器时改这一个文件；训练用 `MUJOCO_GL=osmesa` 做 CPU 渲染。
+
+## 怎么跑
+
+```bash
+# SFT：四个 LIBERO suite 联合（环境 A）
+bash scripts/launch/sft_libero4.sh ddvla            # E0：DDVLA 离散扩散
+bash scripts/launch/sft_libero4.sh oft_discrete     # E-1：OpenVLA-OFT 离散 token
+bash scripts/launch/sft_libero4.sh flow             # flow 线：OpenVLA + GR00T 头
+
+# PPO（环境 B）：DDVLA 线 / flow 线
+bash scripts/launch/launch.sh libero_spatial_ppo_ddvla runner.max_epochs=48
+bash scripts/launch/launch_flow.sh libero_spatial_ppo_openvla_flow \
+    actor.model.model_path=<flow SFT checkpoint> runner.max_epochs=48
+
+# 评测：LIBERO 标准协议（每 suite 10 任务 × 50 状态）
+bash scripts/launch/eval_libero.sh <checkpoint_dir> ddvla spatial
+bash scripts/launch/eval_libero.sh <checkpoint_dir> flow spatial
+```
+
+训练配置继承 RLinf 的 `env/*`、`hybrid_engines/fsdp` 默认值，只需覆盖模型与算法部分。
+
+## 关键工程发现
+
+这些是踩过的坑，细节都在 `docs/notes/` 里：
+
+- **bf16 噪声地板**：50k 之后，一次微小更新造成的 chunk-level `|ratio−1|` 天然有 0.3+ 的 bf16 噪声（`scripts/diag/bf16_noise_floor.py`），KL 自适应 lr 在这之后失效；改 fp16 后地板降到 0.08 量级，才能继续训练。
+- **`micro_batch_size` 必须等于 rollout 每次前向的 batch**：LoRA B≠0 后 bf16 GEMM 结果随 batch 变化，不等时 approx_kl 0.22，相等时精确为 0。
+- **critic warm-up 按优化步计数**，预热期 actor 冻结，此时的 "KL=0" 检查无效。
+- **ReinFlow 的 log-prob 尺度**：σ∈[0.08,0.16] 时一个决策（8×7）的 log-prob 约 +50，PPO ratio 对参数变化极敏感 —— flow 线第一次跑之前必须先扫 lr。
+- **`finetune.py` 只支持 LoRA**：全参数 SFT 需要在入口脚本里去掉 assert 并替换保存逻辑，否则模型会写进 `lora_adapter/` 子目录。
+
+## 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/notes/roadmap.md`](docs/notes/roadmap.md) | 路线与决策记录（**先读**）、结果表、清理记录 |
+| [`docs/notes/flow_line.md`](docs/notes/flow_line.md) | flow 线设计、公式、运行方式、进度与下一步 |
+| [`docs/notes/spatial_ppo_lessons.md`](docs/notes/spatial_ppo_lessons.md) | Spatial PPO 经验报告 |
+| [`docs/notes/ppo_training_explained.md`](docs/notes/ppo_training_explained.md) | RLinf 的 PPO 每一相在算什么 |
+| [`docs/notes/ddvla_decoding_notes.md`](docs/notes/ddvla_decoding_notes.md) | DDVLA 解码代码阅读 |
+| [`docs/notes/eval_matrix_e0.md`](docs/notes/eval_matrix_e0.md) | 去噪轮数 / 词表 / 贪心 vs 采样的评测矩阵 |
+| [`docs/notes/eval_speed.md`](docs/notes/eval_speed.md) | LIBERO 评测提速（3.6×） |
+| [`docs/notes/adapter_design.md`](docs/notes/adapter_design.md) / [`backlog.md`](docs/notes/backlog.md) / [`smoke_diag_records.md`](docs/notes/smoke_diag_records.md) | 适配器设计、待办、冒烟与诊断结论 |
+
+## 未完成 / 下一步
+
+flow 线的代码与单测已完成，未跑 GPU：SFT（head-only 冒烟 → 全参数 30k 步）→ 评测挑弱起点 → RL 2 步冒烟（扫 lr）→ Spatial ReinFlow PPO。命令与注意事项见 `docs/notes/flow_line.md` §7。
+
+## 引用
+
+- RLinf: <https://github.com/RLinf/RLinf>
+- OpenVLA / OpenVLA-OFT: <https://github.com/openvla/openvla>
+- DDVLA (arXiv 2508.20072)、dVLA-RL (arXiv 2606.23623)、ReinFlow (arXiv 2505.22094)
+- GR00T N1.5 flow 头：经 starVLA（MIT）移植，原始版权 NVIDIA（Apache-2.0），文件头保留

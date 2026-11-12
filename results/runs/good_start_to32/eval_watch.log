@@ -1,0 +1,9 @@
+11-10 12:40 watching /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261110-124056 every 4 steps, base /mnt/workspace/data/jiangxu/ddvla-ppo/runs/sft/E0-ddvla-libero4-20261103-1435/E0-ddvla-libero4-20261103-1435--50000_chkpt, suites spatial, lora rank 0
+11-10 13:57 step 28: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261110-124056/spatial_ddvla_e0-50k_fp16_taskw4x5_resume24/checkpoints/global_step_28/actor/model_state_dict/full_weights.pt
+11-10 14:09 step 28: mean over suites  97.8%
+    libero_spatial    489/500  =  97.8%
+    mean over suites  97.8%
+11-10 15:04 step 32: evaluating /mnt/workspace/data/jiangxu/ddvla-ppo/runs/libero_spatial_ppo_ddvla-20261110-124056/spatial_ddvla_e0-50k_fp16_taskw4x5_resume24/checkpoints/global_step_32/actor/model_state_dict/full_weights.pt
+11-10 15:16 step 32: mean over suites  99.0%
+    libero_spatial    495/500  =  99.0%
+    mean over suites  99.0%
