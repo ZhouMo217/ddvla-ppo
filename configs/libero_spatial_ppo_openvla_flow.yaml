@@ -132,9 +132,10 @@ actor:
     model_type: "openvla_flow"
     # SFT output of scripts/launch/sft_libero4.sh flow (a `<run>--<step>_chkpt` directory).
     model_path: "/path/to/flow-sft-checkpoint"
-    # fp32 master weights for the whole model (backbone + head + noise net); FSDP mixed precision
-    # still computes in bf16. The flow head's log-probs and Euler steps were SFT-trained in bf16 but
-    # PPO's ratio check wants the stable path (docs/notes/ppo_training_explained.md).
+    # Precision follows RLinf's openpi reference: weights are stored as fp32 masters (so Adam's
+    # updates are not rounded away), FSDP mixed precision computes forward/backward in bf16, and the
+    # flow arithmetic (Euler steps, Gaussian log-prob, ratio/GAE/loss) runs in fp32 inside
+    # openvla_flow.policy (docs/notes/flow_line.md §8).
     precision: "fp32"
     action_dim: 7
     num_action_chunks: 8
@@ -150,12 +151,18 @@ actor:
     # Value loss trains only the value head, not the shared 7B backbone (as in the DDVLA line).
     detach_critic_input: True
     is_lora: False
+    # openpi's train_expert_only: freeze the VLM prefix encoder (vision backbone + language model +
+    # proprio projector) and train only the flow head, the noise net and the value head.
+    train_expert_only: True
 
-    # --- flow / ReinFlow ---
+    # --- flow / ReinFlow（openpi 参考配置）---
     denoise_steps: 4
-    # PPO ratio scale: 1.0 = the raw chunk-level sum (RLinf GR00T's reinflow path).
+    # joint_logprob: every denoise step injects flow_noise; one decision's log-prob is the mean
+    # over the initial-noise term and the per-step terms (openpi's convention).
+    joint_logprob: True
+    # PPO ratio scale: 1.0 = the reference implementation's scale.
     logprob_scale: 1.0
-    noise_method: "reinflow"
+    noise_method: "flow_noise"
     noise_logvar_range: [0.08, 0.16]
     noise_hidden_dims: [128, 64]
     head_hidden_size: 1024
@@ -187,7 +194,10 @@ actor:
 
   fsdp_config:
     strategy: "fsdp"
-    gradient_checkpointing: True
+    # The VLM is frozen (train_expert_only), so activations are small; openpi also runs without it.
+    gradient_checkpointing: False
+    # Frozen and trainable parameters share FSDP flat parameters here; openpi forces this too.
+    use_orig_params: True
     mixed_precision:
       param_dtype: bf16
       reduce_dtype: bf16

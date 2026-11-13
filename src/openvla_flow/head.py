@@ -202,6 +202,8 @@ class FlowActionHead(nn.Module):
         (ReinFlow), so mean and log-prob use exactly the same network evaluation.
         """
         idx = idx.to(vl_embs.device)
+        param = next(self.parameters())
+        x_t = x_t.to(device=param.device, dtype=param.dtype)
         buckets = self._timestep_buckets(idx)
         hidden = self._dit_action_hidden(vl_embs, x_t, buckets, state_features, encoder_attention_mask)
         dt = (1.0 / self.num_inference_timesteps) * torch.ones_like(x_t[:, :1, :])

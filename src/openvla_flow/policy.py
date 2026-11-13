@@ -51,7 +51,7 @@ class OpenVLAFlowForRLActionPrediction(DDVLAForRLActionPrediction):
         image_preprocess: str = "rlinf",
         unnorm_by_task: bool = False,
         detach_critic_input: bool = False,
-        noise_method: str = "reinflow",
+        noise_method: str = "flow_noise",
         noise_logvar_range: tuple[float, float] = (0.08, 0.16),
         noise_hidden_dims: tuple[int, ...] = (128, 64),
         head_hidden_size: int = 1024,
@@ -60,6 +60,7 @@ class OpenVLAFlowForRLActionPrediction(DDVLAForRLActionPrediction):
         head_num_target_vision_tokens: int = 32,
         head_state_dim: Optional[int] = None,
         logprob_scale: float = 1.0,
+        joint_logprob: bool = False,
     ) -> None:
         super().__init__(
             config,
@@ -78,13 +79,17 @@ class OpenVLAFlowForRLActionPrediction(DDVLAForRLActionPrediction):
             detach_critic_input=detach_critic_input,
         )
         self.denoise_steps = int(num_denoise_steps)
-        self.noise_method = noise_method
-        # One decision's log-prob is a sum of 8 x 7 per-element Gaussians (~+50 with ReinFlow's
-        # small std), and PPO's ratio exponentiates it. 1.0 matches RLinf's GR00T reinflow path;
-        # < 1 tempers the ratio if the first lr smoke shows it moving too far per update.
+        # RLinf's openpi calls it ``flow_noise``; GR00T calls the same state-conditioned noise net
+        # ``reinflow``. Both are accepted.
+        self.noise_method = "flow_noise" if noise_method == "reinflow" else noise_method
+        if self.noise_method not in ("flow_noise", "none"):
+            raise ValueError(f"expected noise_method 'flow_noise' or 'none', found {noise_method!r}")
+        # joint_logprob=True: every denoise step injects noise and the decision log-prob is the
+        # mean over the initial-noise term and the per-step terms (RLinf openpi's convention).
+        self.joint_logprob = bool(joint_logprob)
+        # One decision's log-prob is a sum of 8 x 7 per-element Gaussians, and PPO's ratio
+        # exponentiates it. 1.0 matches the references; < 1 tempers it if the lr smoke says so.
         self.logprob_scale = float(logprob_scale)
-        if noise_method not in ("reinflow", "none"):
-            raise ValueError(f"expected noise_method 'reinflow' or 'none', found {noise_method!r}")
 
         state_dim = head_state_dim if head_state_dim is not None else (proprio_dim if use_proprio else 0)
         self.flow_head = FlowActionHead(
@@ -101,7 +106,7 @@ class OpenVLAFlowForRLActionPrediction(DDVLAForRLActionPrediction):
             )
         )
         self.flow_head.to(torch.float32)
-        if noise_method == "reinflow":
+        if self.noise_method == "flow_noise":
             self.reinflow_noise_net = ExploreNoiseNet(
                 in_dim=head_hidden_size,
                 out_dim=action_dim,
@@ -115,6 +120,21 @@ class OpenVLAFlowForRLActionPrediction(DDVLAForRLActionPrediction):
     def setup_config_and_processor(self, model_config, input_processor) -> None:
         # DDVLA's version also builds its discrete decode config, which needs mask_token_id.
         OpenVLAOFTForRLActionPrediction.setup_config_and_processor(self, model_config, input_processor)
+
+    def freeze_vlm(self) -> int:
+        """Freeze the VLM prefix encoder, as openpi's ``train_expert_only`` does for its expert.
+
+        The flow head (the "expert"), the noise net and the value head keep training. Call after
+        the weights are loaded so ``requires_grad`` reflects the loaded model.
+        """
+        frozen = 0
+        for module in (self.vision_backbone, self.language_model, self.proprio_projector):
+            if module is None:
+                continue
+            for param in module.parameters():
+                param.requires_grad = False
+                frozen += 1
+        return frozen
 
     # ------------------------------------------------------------------ shared pieces
 
@@ -159,10 +179,10 @@ class OpenVLAFlowForRLActionPrediction(DDVLAForRLActionPrediction):
         return self.flow_head.encode_state(proprio.to(dtype))
 
     def _prefix_values(self, hidden: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-        """Value of the observation: masked mean over prefix hidden states."""
+        """Value of the observation: masked mean over prefix hidden states, in float32."""
         weights = mask.unsqueeze(-1).to(hidden.dtype)
         pooled = (hidden * weights).sum(dim=1) / weights.sum(dim=1).clamp(min=1.0)
-        return self._values(pooled)
+        return self._values(pooled).float()
 
     @staticmethod
     def get_logprob_norm(sample: torch.Tensor, mu: torch.Tensor, sigma: torch.Tensor) -> torch.Tensor:
@@ -189,6 +209,12 @@ class OpenVLAFlowForRLActionPrediction(DDVLAForRLActionPrediction):
 
     # ----------------------------------------------------------------- rollout
 
+    def _has_noise_net(self) -> bool:
+        return getattr(self, "reinflow_noise_net", None) is not None
+
+    def _flat_logprob(self, sample: torch.Tensor, mu: torch.Tensor, sigma: torch.Tensor) -> torch.Tensor:
+        return self.get_logprob_norm(sample, mu, sigma).reshape(sample.shape[0], -1)
+
     @torch.no_grad()
     def predict_action_batch(
         self,
@@ -198,53 +224,60 @@ class OpenVLAFlowForRLActionPrediction(DDVLAForRLActionPrediction):
         do_sample: bool = True,
         **kwargs,
     ) -> tuple[torch.Tensor, dict[str, Any]]:
-        """Sample one action chunk per observation, recording the flow chain and the denoise step.
+        """Sample one action chunk per observation and record the flow chain.
 
-        ``do_sample=False`` (RLinf's evaluation path) integrates deterministically, so no Gaussian
-        is injected and the returned log-prob is all zeros.
+        Mirrors RLinf's openpi RL sampler: with ``joint_logprob`` every denoise step injects
+        ``flow_noise`` and the decision log-prob is the mean over the (initial noise + step) terms;
+        otherwise one step per sample carries a Gaussian and the rest are deterministic. The flow
+        arithmetic is float32 even though the network forward runs in bf16.
         """
         inputs = self._prepare_inputs(env_obs)
         hidden, mask, proprio = self._encode_prefix(**inputs)
-        dtype = hidden.dtype
-        state_features = self._state_features(proprio, dtype) if proprio is not None else None
+        state_features = self._state_features(proprio, hidden.dtype) if proprio is not None else None
         batch = hidden.shape[0]
         device = hidden.device
+        steps = self.denoise_steps
 
-        explore = (
-            bool(do_sample)
-            and self.noise_method == "reinflow"
-            and getattr(self, "reinflow_noise_net", None) is not None
-        )
-        denoise_inds = (
-            torch.randint(0, self.denoise_steps, (batch,), device=device)
-            if explore
-            else torch.zeros(batch, dtype=torch.long, device=device)
-        )
+        explore = bool(do_sample) and self._has_noise_net()
+        if explore and self.joint_logprob:
+            denoise_inds = torch.arange(steps, device=device)[None].expand(batch, -1).contiguous()
+        elif explore:
+            chosen = torch.randint(0, steps, (batch,), device=device)
+            denoise_inds = chosen[:, None].expand(batch, steps).contiguous()
+        else:
+            denoise_inds = torch.zeros(batch, steps, dtype=torch.long, device=device)
 
-        x = torch.randn(
-            batch, self.num_action_chunks, self.action_dim, dtype=dtype, device=device
-        )
+        x = torch.randn(batch, self.num_action_chunks, self.action_dim, device=device, dtype=torch.float32)
         chains = [x]
-        logprob = torch.zeros(batch, self.action_length, device=device)
-        for step in range(self.denoise_steps):
+        logprob = torch.zeros(batch, self.action_length, device=device, dtype=torch.float32)
+        if explore and self.joint_logprob:
+            # The initial noise is part of the path: log N(x_0; 0, I).
+            logprob = logprob + self._flat_logprob(x, torch.zeros_like(x), torch.ones_like(x))
+
+        for step in range(steps):
+            active = denoise_inds[:, step] == step
             step_idx = torch.full((batch,), step, dtype=torch.long, device=device)
             mean, action_hidden = self.flow_head.denoise_step(
                 hidden, x, step_idx, state_features, mask
             )
-            active = denoise_inds == step
+            mean = mean.float()
             if explore and bool(active.any()):
-                std = self.reinflow_noise_net(action_hidden)
+                std = self.reinflow_noise_net(action_hidden).float()
                 x = mean + std * torch.randn_like(mean)
-                step_logprob = self.get_logprob_norm(x, mean, std).reshape(batch, -1) * self.logprob_scale
-                logprob = torch.where(active[:, None], step_logprob, logprob)
+                step_logprob = self._flat_logprob(x, mean, std)
+                logprob = torch.where(active[:, None], logprob + step_logprob, logprob)
             else:
                 x = mean
             chains.append(x)
 
+        if self.joint_logprob:
+            logprob = logprob / float(steps + 1)
+        logprob = logprob * self.logprob_scale
+
         if hasattr(self, "value_head") and calculate_values:
             values = self._prefix_values(hidden, mask)
         else:
-            values = torch.zeros(batch, 1, dtype=dtype, device=device)
+            values = torch.zeros(batch, 1, dtype=torch.float32, device=device)
 
         forward_inputs = dict(inputs)
         forward_inputs.update(
@@ -282,13 +315,28 @@ class OpenVLAFlowForRLActionPrediction(DDVLAForRLActionPrediction):
         logprobs = None
         if compute_logprobs or compute_entropy:
             state_features = self._state_features(proprio, hidden.dtype) if proprio is not None else None
-            mean, action_hidden = self.flow_head.denoise_step(
-                hidden, chains[rows, denoise_inds], denoise_inds, state_features, mask
-            )
-            std = self.reinflow_noise_net(action_hidden)
-            logprobs = self.get_logprob_norm(
-                chains[rows, denoise_inds + 1], mean, std
-            ).reshape(batch, -1) * self.logprob_scale
+            if self.joint_logprob:
+                logprobs = self._flat_logprob(
+                    chains[:, 0].float(), torch.zeros_like(chains[:, 0]).float(), torch.ones_like(chains[:, 0]).float()
+                )
+                for step in range(self.denoise_steps):
+                    active = denoise_inds[:, step] == step
+                    step_idx = torch.full((batch,), step, dtype=torch.long, device=device)
+                    mean, action_hidden = self.flow_head.denoise_step(
+                        hidden, chains[:, step], step_idx, state_features, mask
+                    )
+                    std = self.reinflow_noise_net(action_hidden).float()
+                    step_logprob = self._flat_logprob(chains[:, step + 1].float(), mean.float(), std)
+                    logprobs = torch.where(active[:, None], logprobs + step_logprob, logprobs)
+                logprobs = logprobs / float(self.denoise_steps + 1)
+            else:
+                chosen = denoise_inds[:, 0]
+                mean, action_hidden = self.flow_head.denoise_step(
+                    hidden, chains[rows, chosen], chosen, state_features, mask
+                )
+                std = self.reinflow_noise_net(action_hidden).float()
+                logprobs = self._flat_logprob(chains[rows, chosen + 1].float(), mean.float(), std)
+            logprobs = logprobs * self.logprob_scale
 
         values = self._prefix_values(hidden, mask) if compute_values else None
         return {"logprobs": logprobs, "entropy": None, "values": values}

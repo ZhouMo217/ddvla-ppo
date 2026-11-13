@@ -36,13 +36,16 @@ class FakeFlowPolicy:
     default_forward = OpenVLAFlowForRLActionPrediction.default_forward
     _prefix_values = OpenVLAFlowForRLActionPrediction._prefix_values
     _state_features = OpenVLAFlowForRLActionPrediction._state_features
+    _has_noise_net = OpenVLAFlowForRLActionPrediction._has_noise_net
+    _flat_logprob = OpenVLAFlowForRLActionPrediction._flat_logprob
     get_logprob_norm = staticmethod(OpenVLAFlowForRLActionPrediction.get_logprob_norm)
     _values = DDVLAForRLActionPrediction._values
 
-    def __init__(self, batch: int = 3, seq: int = 11, explore: bool = True):
+    def __init__(self, batch: int = 3, seq: int = 11, explore: bool = True, joint: bool = False):
         torch.manual_seed(0)
         self.flow_head = FlowActionHead(FlowHeadConfig(**TINY)).eval()
-        self.noise_method = "reinflow" if explore else "none"
+        self.noise_method = "flow_noise" if explore else "none"
+        self.joint_logprob = joint
         if explore:
             from rlinf.models.embodiment.modules.explore_noise_net import ExploreNoiseNet
 
@@ -86,10 +89,25 @@ def test_rollout_shapes(explore):
     chains = result["forward_inputs"]["chains"]
     assert chains.shape == (3, TINY["num_inference_timesteps"] + 1, 8, 7)
     inds = result["forward_inputs"]["denoise_inds"]
-    assert inds.shape == (3,) and inds.min() >= 0 and inds.max() < TINY["num_inference_timesteps"]
+    assert inds.shape == (3, TINY["num_inference_timesteps"])
+    assert inds.min() >= 0 and inds.max() < TINY["num_inference_timesteps"]
     if not explore:
         assert torch.equal(result["prev_logprobs"], torch.zeros_like(result["prev_logprobs"]))
         assert torch.equal(chains[:, 0], chains[:, 1]) is False  # Euler still moves
+
+
+def test_joint_logprob_injects_every_step_and_recomputes_exactly():
+    """joint_logprob=True: every step carries noise, and rollout == actor replay bitwise (fp32)."""
+    policy = FakeFlowPolicy(explore=True, joint=True)
+    _, result = policy.predict_action_batch({"task_descriptions": ["pick the bowl"]}, do_sample=True)
+    inds = result["forward_inputs"]["denoise_inds"]
+    steps = TINY["num_inference_timesteps"]
+    assert torch.equal(inds, torch.arange(steps)[None].expand(3, -1))
+    output = policy.default_forward(result["forward_inputs"], compute_logprobs=True, compute_values=True)
+    assert torch.equal(output["logprobs"], result["prev_logprobs"])
+    # The decision log-prob is the mean over the initial term and the steps, so it stays O(1) per
+    # element instead of growing with the step count.
+    assert (result["prev_logprobs"].abs().mean() < 5).all()
 
 
 def test_actor_reproduces_rollout_logprobs():
@@ -120,7 +138,7 @@ def test_exploration_touches_exactly_one_step():
                 policy.mask,
             )
             changed = ~torch.isclose(chains[:, step + 1], mean, atol=0, rtol=0).all(dim=(1, 2))
-            assert torch.equal(changed, inds == step)
+            assert torch.equal(changed, inds[:, step] == step)
 
 
 def test_logprob_scale_is_sum_over_the_chunk():

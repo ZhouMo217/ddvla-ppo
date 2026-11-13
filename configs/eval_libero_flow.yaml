@@ -93,9 +93,11 @@ rollout:
     attn_implementation: "sdpa"
     # --- flow / ReinFlow（必须与训练时一致，否则 strict load_state_dict 失败）---
     denoise_steps: 4
+    joint_logprob: True
+    train_expert_only: True
     # Only affects log-probs (not used by deterministic evaluation); keep it equal to training.
     logprob_scale: 1.0
-    noise_method: "reinflow"
+    noise_method: "flow_noise"
     noise_logvar_range: [0.08, 0.16]
     noise_hidden_dims: [128, 64]
     head_hidden_size: 1024

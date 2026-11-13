@@ -62,6 +62,7 @@ def build_openvla_flow(cfg: DictConfig, torch_dtype=torch.bfloat16) -> OpenVLAFl
         unnorm_by_task=cfg.get("unnorm_by_task", False),
         detach_critic_input=cfg.get("detach_critic_input", False),
         logprob_scale=cfg.get("logprob_scale", 1.0),
+        joint_logprob=cfg.get("joint_logprob", False),
     )
     attn = model.language_model.config._attn_implementation
     assert attn == "sdpa", f"expected sdpa attention for the prefix forward, found {attn!r}"
@@ -86,6 +87,15 @@ def build_openvla_flow(cfg: DictConfig, torch_dtype=torch.bfloat16) -> OpenVLAFl
     else:
         raise FileNotFoundError(
             f"expected an action_head*checkpoint.pt in {cfg.model_path} or model.action_head_path"
+        )
+
+    if cfg.get("train_expert_only", False):
+        frozen = model.freeze_vlm()
+        logger.info(
+            "openvla_flow: train_expert_only=True; froze %d parameter tensors "
+            "(vision backbone + language model + proprio projector); the flow head, "
+            "the noise net and the value head keep training",
+            frozen,
         )
 
     model.to(torch_dtype)

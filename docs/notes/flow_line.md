@@ -163,3 +163,23 @@ bash scripts/launch/eval_libero.sh <SFT ckpt | PPO ckpt 目录> flow spatial
 - 机器共享：GPUs 0-1 是别人的 vLLM；2-3、4-7 各有用户的 `gpu_keep.py`（4-7 的 keeper 在冒烟后已复原，
   用法 `cd /mnt/workspace && deepspeed --include localhost:4,5,6,7 gpu_keep.py`）。
 - SFT 起点是 `models/openvla-7b`（用户 2026-11-11 决定），不是 E0 的 5k/50k。
+
+## 8. 精度、冻结与去噪配置（2026-11-13，按 openpi 参考对齐）
+
+RL 线严格照 RLinf 的 `libero_spatial_ppo_openpi.yaml` / `openpi/tasks/rl.py`：
+
+| 组件 | 精度 | 实现 |
+|---|---|---|
+| actor / rollout 权重 | rollout 副本 BF16；actor 主权重 FP32 | `rollout.model.precision: bf16`；`actor.model.precision: fp32` + `fsdp_config.mixed_precision.*: bf16` |
+| 训练前向 / 反向 | BF16（mixed precision） | FSDP mixed precision param/reduce/buffer bf16 |
+| 优化器 master weights / Adam state | FP32 | actor 参数存 fp32（FSDP 分片），AdamW 状态随之 fp32 |
+| log-prob / ratio / advantage / PPO loss | FP32 | `openvla_flow.policy` 里 chains、Euler 均值、噪声 std、高斯 log-prob、value 全部转 fp32 再交给 RLinf；RLinf 的 GAE/ratio/loss 在 fp32 上算 |
+| 冻结 | **VLM 冻结**（vision backbone + language model + proprio projector），只训 flow 头（expert）+ ReinFlow 噪声网 + value head | `train_expert_only: True` → `OpenVLAFlowForRLActionPrediction.freeze_vlm()`（权重加载后执行） |
+| 去噪步数 | **4** | `denoise_steps: 4`（头部 `num_inference_timesteps`） |
+| 噪声 | `flow_noise`（= GR00T 的 `reinflow`，状态相关的 `ExploreNoiseNet`） | `noise_method: "flow_noise"`，σ∈[0.08, 0.16] |
+| log-prob 聚合 | `joint_logprob: True`：每个去噪步都注入噪声，一个决策的 log-prob 取「初始噪声项 + 各步项」的**均值**（openpi 的实现），再由 RLinf 的 `chunk_level` 对 8×7 求和 | `joint_logprob: True` |
+| LoRA / grad ckpt | 都关 | `is_lora: False`、`fsdp_config.gradient_checkpointing: False`（`use_orig_params: True` 是冻结/可训混排的必要条件） |
+
+已知偏差：环境 A 的 SFT 训练器仍是 **bf16 权重 + bf16 Adam 状态**（OpenVLA/OFT 的配方，DDP 全参数下
+fp32 master 放不进 141 GB）。SFT 冻结主干时（`BACKBONE_LR=0`）只有头和投影器可训，如需严格 fp32
+master，可让 `init_module` 以 fp32 构建动作头（改动很小，尚未实现）。
