@@ -154,8 +154,15 @@ bash scripts/launch/eval_libero.sh <SFT ckpt | PPO ckpt 目录> flow spatial
 6. 跑通后把 `docs/notes/backlog.md` 的已完成项和 `spatial_ppo_lessons.md` 式的经验补上。
 
 **待办 / 小坑**
-- `sft_libero4.sh` 的 SwanLab 项目写死在 `--wandb_project ddvla-ppo-sft`；冒烟想进
-  `ddvla-ppo-debug` 需要加一个 `WANDB_PROJECT` 环境变量（还没加）。
+- ~~`sft_libero4.sh` 的 SwanLab 项目写死~~：已支持 `WANDB_PROJECT`（commit `f50d9cf`）。
+- 2026-11-13 冒烟踩到的实现 bug（已修，commit `f5147ae`）：SFT 的 proprio 是 fp32、动作头被
+  `init_module(..., to_bf16=True)` 建成 bf16，第一次前向就 dtype 不匹配；现在 `encode_state`
+  和 `flow_loss` 内部按头参数的 dtype 对齐输入。
+- 2026-11-13 冒烟踩到的两个 SwanLab 坑（都已修）：4 个 torchrun rank 同时 `import swanlab`
+  （0.6.1）会在 `os.mkdir(~/.swanlab)` 上撞 `FileExistsError`（容器重建后目录不存在时触发；
+  启动脚本现在先 `mkdir -p`）；`ddvla-ppo-debug` 项目在服务端异常，0.6.1 的 `init` 会
+  `POST /api/project` 得到 422。日志现在整体是 best-effort（失败只打印一次、训练继续），
+  这次冒烟用 `flow-smoke-test-20261113` 项目。
 - 全参数 SFT 每 1000 步存 ~15 GB/个（30k 步 ≈ 450 GB）；`runs/` 在共享盘，空间够但记得清理。
 - GPUs 4-7 是用户的 `gpu_keep.py`（2026-11-11 14:00 起），不要动；0-3 当时是空的。
 - SFT 起点是 `models/openvla-7b`（用户 2026-11-11 决定），不是 E0 的 5k/50k。

@@ -111,32 +111,33 @@ def run_flow_forward_pass(
     """
     head = action_head.module if hasattr(action_head, "module") else action_head
     action_len = head.action_horizon * head.action_dim
-    actions = batch["actions"].to(device_id).to(next(head.parameters()).dtype)
+    actions = batch["actions"].to(device_id)
     backbone_lr = _env_float("BACKBONE_LR", 1e-5)
-    freeze_backbone = backbone_lr == 0
+    # BACKBONE_LR=0 is the head-only smoke: the VLM forward runs without grad, the head still trains.
+    backbone_context = torch.no_grad() if backbone_lr == 0 else contextlib.nullcontext()
 
-    with (torch.no_grad() if freeze_backbone else contextlib.nullcontext()):
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            output = vla(
-                input_ids=batch["input_ids"].to(device_id),
-                attention_mask=batch["attention_mask"].to(device_id),
-                pixel_values=batch["pixel_values"].to(torch.bfloat16).to(device_id),
-                labels=batch["labels"],
-                output_hidden_states=True,
-                proprio=batch["proprio"] if use_proprio else None,
-                proprio_projector=proprio_projector if use_proprio else None,
-                use_film=use_film,
-            )
-
-        hidden = output.hidden_states[-1]
-        prefix_len = hidden.shape[1] - action_len - 1  # drop action slots and STOP
-        vl_embs = hidden[:, :prefix_len]
-        attention = batch["attention_mask"].to(device_id)
-        patch_mask = torch.ones(
-            (attention.shape[0], num_patches), dtype=attention.dtype, device=attention.device
+    with backbone_context, torch.autocast("cuda", dtype=torch.bfloat16):
+        output = vla(
+            input_ids=batch["input_ids"].to(device_id),
+            attention_mask=batch["attention_mask"].to(device_id),
+            pixel_values=batch["pixel_values"].to(torch.bfloat16).to(device_id),
+            labels=batch["labels"],
+            output_hidden_states=True,
+            proprio=batch["proprio"] if use_proprio else None,
+            proprio_projector=proprio_projector if use_proprio else None,
+            use_film=use_film,
         )
-        prefix_mask = torch.cat([attention[:, :1], patch_mask, attention[:, 1:]], dim=1)[:, :prefix_len].bool()
-        state = batch["proprio"].to(device_id) if use_proprio else None
+
+    hidden = output.hidden_states[-1]
+    prefix_len = hidden.shape[1] - action_len - 1  # drop action slots and STOP
+    vl_embs = hidden[:, :prefix_len]
+    attention = batch["attention_mask"].to(device_id)
+    patch_mask = torch.ones(
+        (attention.shape[0], num_patches), dtype=attention.dtype, device=attention.device
+    )
+    prefix_mask = torch.cat([attention[:, :1], patch_mask, attention[:, 1:]], dim=1)[:, :prefix_len].bool()
+    state = batch["proprio"].to(device_id) if use_proprio else None
+    with torch.autocast("cuda", dtype=torch.bfloat16):
         loss, mse = head.flow_loss(vl_embs, actions, state, prefix_mask)
 
     return loss, {"loss_value": loss.detach().item(), "flow_mse": mse.item()}

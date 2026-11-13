@@ -63,6 +63,53 @@ def test_head_config_reads_env_overrides(monkeypatch):
     assert cfg.action_horizon == 4 and cfg.num_inference_timesteps == 6
 
 
+def test_frozen_backbone_still_trains_the_head(monkeypatch):
+    """BACKBONE_LR=0 freezes the VLM forward only; the head loss must keep its graph."""
+    from openvla_flow.sft import run_flow_forward_pass
+
+    class FakeOutput:
+        def __init__(self, hidden):
+            self.hidden_states = (hidden,)
+
+    class FakeVLA(torch.nn.Module):
+        def __init__(self, hidden_size=64):
+            super().__init__()
+            self.embed = torch.nn.Embedding(16, hidden_size)
+            self.frozen = torch.nn.Parameter(torch.zeros(1), requires_grad=False)
+
+        def forward(self, input_ids, attention_mask, pixel_values, labels=None, output_hidden_states=False, **_):
+            return FakeOutput(self.embed(input_ids % 16) + 0.5 * pixel_values.mean())
+
+    head = FlowActionHeadSFT(input_dim=64, hidden_dim=64, action_dim=7)
+    monkeypatch.setenv("BACKBONE_LR", "0")
+    batch = 2
+    input_ids = torch.randint(0, 16, (batch, 60))
+    loss, _ = run_flow_forward_pass(
+        vla=FakeVLA(),
+        action_head=head,
+        noisy_action_projector=None,
+        proprio_projector=None,
+        batch={
+            "input_ids": input_ids,
+            "attention_mask": torch.ones_like(input_ids),
+            "pixel_values": torch.zeros(batch, 3, 2, 2),
+            "labels": input_ids,
+            "actions": torch.randn(batch, 8, 7),
+            "proprio": torch.randn(batch, 8),
+        },
+        action_tokenizer=None,
+        device_id="cpu",
+        use_l1_regression=True,
+        use_diffusion=False,
+        use_proprio=True,
+        use_film=False,
+        num_patches=5,
+    )
+    assert loss.requires_grad, "the head loss lost its graph when the backbone was frozen"
+    loss.backward()
+    assert all(p.grad is not None for p in head.action_decoder.parameters())
+
+
 def test_flow_forward_pass_runs_on_a_fake_vla():
     """The patched ``run_forward_pass`` takes the prefix hidden states and returns the flow loss."""
     from openvla_flow.sft import run_flow_forward_pass
