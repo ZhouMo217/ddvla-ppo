@@ -29,8 +29,13 @@ def main() -> int:
     args = parser.parse_args()
     checkpoint = args.checkpoint.resolve()
 
-    cfg = OmegaConf.load(REPO / "configs/libero_spatial_ppo_openvla_flow.yaml")
-    model_cfg = cfg.actor.model
+    # Hydra composes `model/openvla_oft@actor.model` with the config's override block; mirror that here
+    # (the raw YAML alone lacks the OFT defaults the builder reads, e.g. hidden_size).
+    model_cfg = OmegaConf.merge(
+        OmegaConf.load(REPO / "RLinf/examples/embodiment/config/model/openvla_oft.yaml"),
+        OmegaConf.load(REPO / "configs/libero_spatial_ppo_openvla_flow.yaml").actor.model,
+    )
+    model_cfg.model_type = "openvla_flow"
     model_cfg.model_path = str(checkpoint)
     model_cfg.precision = "bf16"
 
