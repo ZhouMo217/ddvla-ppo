@@ -118,51 +118,48 @@ bash scripts/launch/eval_libero.sh <SFT ckpt | PPO ckpt 目录> flow spatial
 | SFT | 环境 A（离散扩散 / OFT 离散） | 环境 A（flow loss，动作头另存） |
 | RL | RLinf `ddvla` | RLinf `openvla_flow` |
 
-## 7. 进度与下一步（2026-11-11 收工）
+## 7. 进度与下一步（2026-11-13 更新）
 
-**已完成（commit `0c12891`，只在 CPU 上验证过）**
-- `src/openvla_flow/` 全部代码 + 配置 + 三个启动入口（SFT / RL / 评测）+ 文档。
-- CPU 单测 87 项全过：`PYTHONPATH=src:RLinf RLinf/.venv/bin/python -m pytest -q tests/`。
-  其中 `tests/test_flow_policy.py` 覆盖了 PPO 最依赖的那条性质——rollout 采样的 log-prob 与
-  actor 用记录下来的 `chains`/`denoise_inds` 重算的 log-prob 逐位相等。
-- 环境 A 里 `openvla_flow.sft` 可以 import、头能构建（180M）。
-- 已确认 `sft_finetune_entry.py` 的两个字符串 patch 锚点在当前 `finetune.py` 里各出现一次。
+**已完成**
+- 代码、配置与入口（commit `0c12891`）：`src/openvla_flow/`、SFT/RL/评测三个入口；CPU 单测
+  **89 项**全过（`PYTHONPATH=src:RLinf RLinf/.venv/bin/python -m pytest -q tests/`）。其中
+  `tests/test_flow_policy.py` 覆盖 PPO 最依赖的性质：rollout 采样的 log-prob 与用记录的
+  `chains`/`denoise_inds` 重算的 log-prob 逐位相等（fp32）。
+- **2026-11-13 SFT head-only 冒烟（GPUs 4-7）通过**：50 步、3.8 it/s（4 卡 × batch 8，主干
+  `no_grad`）。滑动平均 loss：1.325 → 1.322 → 1.011 → 1.188 → 1.146 → 1.211（step 0/10/20/30/40/50）。
+  checkpoint `<run>/flow-smoke-headonly--50_chkpt/`：15 GB 合并权重 + `action_head--50_checkpoint.pt`
+  （345 MB，248 个张量）+ `proprio_projector--50_checkpoint.pt`（65 MB）+ `dataset_statistics.json`
+  （四 suite 的 action/proprio 统计）。冒烟产物跑完即删。
+- **RLinf 侧加载验证**（`scripts/smoke/flow_checkpoint_smoke.py`，env B 单卡）：builder 加载成功，
+  动作头与保存文件逐张量相等（248 个）；确定性 rollout 输出 `(2,8,7)` 且夹爪 ±1；采样 rollout
+  `prev_logprobs (2,56)`（和约 39）、`prev_values (2,1)`、`chains (2,5,8,7)`；重算 log-prob 与
+  rollout **完全相等**（max diff 0.0000，bf16）。
 
 **没做（下次从这里接）**
-1. **SFT head-only 冒烟**（GPUs 0-3，约十几分钟）：确认 loss 下降、`action_head--*.pt` 落盘、
-   RLinf builder 能加载这个 checkpoint 目录。
+1. **全参数 SFT**：先测显存（grad ckpt 是否够），再定卡数与 `GLOBAL_BATCH`（32 = 每卡 8）。
+   跑 10k 步先看 loss 曲线，不够再续到 30k。head-only 是 3.8 it/s；全参数有主干反向 + grad ckpt，
+   按 1.5-2.5 s/步估 10k 步约 4-7 小时。
    ```bash
-   cd /mnt/workspace/data/jiangxu/ddvla-ppo
-   CUDA_VISIBLE_DEVICES=0,1,2,3 FLOW_HEAD=1 BACKBONE_LR=0 MAX_STEPS=50 SAVE_FREQ=50 \
-     GLOBAL_BATCH=32 RUN_NAME=flow-smoke-headonly bash scripts/launch/sft_libero4.sh flow
-   ```
-   注意冒烟也会写 SwanLab：`--wandb_project` 现为 `ddvla-ppo-sft`，要进 debug 项目得另加覆盖
-   （见下一条待办）。
-2. **全参数 SFT**：先用 4 卡测显存（grad ckpt 是否够），再定 8 卡还是 4 卡、`GLOBAL_BATCH`
-   （64 = 每卡 8）还是 32。跑 10k 步先看 loss 曲线，不够再续到 30k。
-   ```bash
-   CUDA_VISIBLE_DEVICES=0,1,2,3 GLOBAL_BATCH=32 MAX_STEPS=10000 SAVE_FREQ=1000 \
+   CUDA_VISIBLE_DEVICES=4,5,6,7 GLOBAL_BATCH=32 MAX_STEPS=10000 SAVE_FREQ=1000 \
      HEAD_LR=1e-4 BACKBONE_LR=1e-5 LR_SCHEDULE=cosine MIN_LR=1e-6 \
      RUN_NAME=flow-libero4-$(date +%Y%m%d-%H%M%S) bash scripts/launch/sft_libero4.sh flow
    ```
-3. **SFT checkpoint 评测**：`bash scripts/launch/eval_libero.sh <ckpt> flow spatial`，
-   挑一个成功率 50–60% 的当 RL 起点（和 DDVLA 线一样，起点要弱）。
-4. **RL 2 步冒烟**（GPUs 0-3）：第 0 次更新 ratio 必须精确为 1；测显存 / 各阶段耗时，并扫 lr
-   （1e-7 / 1e-6 / 1e-5）看一次更新后 |ratio−1|。**这是第一个真风险点**：ReinFlow 一个决策的
+2. **SFT checkpoint 评测**：`bash scripts/launch/eval_libero.sh <ckpt> flow spatial`，挑一个
+   成功率 50–60% 的当 RL 起点（和 DDVLA 线一样，起点要弱）。
+3. **RL 2 步冒烟**：第 0 次更新 ratio 必须精确为 1；测显存 / 各阶段耗时，并扫 lr
+   （1e-7 / 1e-6 / 1e-5）看一次更新后 |ratio−1|。**第一个真风险点**：ReinFlow 一个决策的
    log-prob ≈ +50，ratio 对参数变化极敏感；必要时调 `logprob_scale`（配置里，默认 1.0）。
-5. **正式 ReinFlow PPO**：Spatial、64 env × 8 epoch、48 epoch、每 4 存 + 评测。
-6. 跑通后把 `docs/notes/backlog.md` 的已完成项和 `spatial_ppo_lessons.md` 式的经验补上。
+4. **正式 ReinFlow PPO**：Spatial、64 env × 8 epoch、48 epoch、每 4 存 + 评测。
+5. 跑通后把 `docs/notes/backlog.md` 的已完成项和 `spatial_lessons` 式的经验补上。
 
 **待办 / 小坑**
-- ~~`sft_libero4.sh` 的 SwanLab 项目写死~~：已支持 `WANDB_PROJECT`（commit `f50d9cf`）。
-- 2026-11-13 冒烟踩到的实现 bug（已修，commit `f5147ae`）：SFT 的 proprio 是 fp32、动作头被
-  `init_module(..., to_bf16=True)` 建成 bf16，第一次前向就 dtype 不匹配；现在 `encode_state`
-  和 `flow_loss` 内部按头参数的 dtype 对齐输入。
-- 2026-11-13 冒烟踩到的两个 SwanLab 坑（都已修）：4 个 torchrun rank 同时 `import swanlab`
-  （0.6.1）会在 `os.mkdir(~/.swanlab)` 上撞 `FileExistsError`（容器重建后目录不存在时触发；
-  启动脚本现在先 `mkdir -p`）；`ddvla-ppo-debug` 项目在服务端异常，0.6.1 的 `init` 会
-  `POST /api/project` 得到 422。日志现在整体是 best-effort（失败只打印一次、训练继续），
-  这次冒烟用 `flow-smoke-test-20261113` 项目。
+- `sft_libero4.sh` 支持 `WANDB_PROJECT`（commit `f50d9cf`）；`ddvla-ppo-debug` 项目在服务端异常
+  （0.6.1 的 `init` 会 `POST /api/project` 422），2026-11-13 的冒烟用了 `flow-smoke-test-20261113`。
+- SwanLab 日志整体 best-effort：4 个 rank 同时 `import swanlab` 会在 `os.mkdir(~/.swanlab)` 上撞
+  `FileExistsError`（启动脚本现在先 `mkdir -p`）；任何云调用失败只打印一次、训练继续。
+- 冒烟修掉的实现 bug：动作头输入 dtype（`f5147ae`）、冻结主干时把 loss 图也冻住（`8ee28d5`）、
+  冒烟脚本漏合并 OFT 默认配置（`d9a971a`）。
 - 全参数 SFT 每 1000 步存 ~15 GB/个（30k 步 ≈ 450 GB）；`runs/` 在共享盘，空间够但记得清理。
-- GPUs 4-7 是用户的 `gpu_keep.py`（2026-11-11 14:00 起），不要动；0-3 当时是空的。
+- 机器共享：GPUs 0-1 是别人的 vLLM；2-3、4-7 各有用户的 `gpu_keep.py`（4-7 的 keeper 在冒烟后已复原，
+  用法 `cd /mnt/workspace && deepspeed --include localhost:4,5,6,7 gpu_keep.py`）。
 - SFT 起点是 `models/openvla-7b`（用户 2026-11-11 决定），不是 E0 的 5k/50k。
