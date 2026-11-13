@@ -176,3 +176,13 @@ def test_config_defaults_match_the_rl_config():
     defaults = FlowHeadConfig(input_dim=4096, action_dim=7, action_horizon=8, state_dim=8)
     assert cfg.action_horizon * cfg.action_dim == 56  # chunk_level divides by action_dim
     assert (cfg.hidden_size, cfg.num_layers) == (defaults.hidden_size, defaults.num_layers)
+
+
+def test_mixed_precision_inputs_are_cast_to_the_head_dtype():
+    """The data pipeline feeds float32; the SFT head is bf16 (``init_module(..., to_bf16=True)``)."""
+    head = make_head().to(torch.bfloat16)
+    vl_embs, state, actions = inputs()
+    mask = torch.ones(vl_embs.shape[:2], dtype=torch.bool)
+    loss, _ = head.flow_loss(vl_embs.to(torch.bfloat16), actions, state, mask)
+    assert loss.dtype == torch.bfloat16 and torch.isfinite(loss)
+    assert head.encode_state(state).dtype == torch.bfloat16

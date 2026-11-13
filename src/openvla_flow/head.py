@@ -112,11 +112,17 @@ class FlowActionHead(nn.Module):
     # ------------------------------------------------------------------ shared pieces
 
     def encode_state(self, state: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
-        """``[B, state_dim]`` or ``[B, 1, state_dim]`` proprio to ``[B, 1, token_dim]``."""
+        """``[B, state_dim]`` or ``[B, 1, state_dim]`` proprio to ``[B, 1, token_dim]``.
+
+        The batch comes from the data pipeline in float32 while the head may be bf16, so the dtype
+        is aligned here rather than at every call site.
+        """
         if self.state_encoder is None:
             return None
         if state is None:
             raise ValueError("this head was built with state_dim > 0 but received no state")
+        param = next(self.state_encoder.parameters())
+        state = state.to(device=param.device, dtype=param.dtype)
         if state.dim() == 2:
             state = state.unsqueeze(1)
         return self.state_encoder(state)
@@ -216,6 +222,8 @@ class FlowActionHead(nn.Module):
         ``vl_embs``/``actions`` may be repeated along the batch dimension to draw several noise
         samples per example (starVLA's ``repeated_diffusion_steps``).
         """
+        param = next(self.parameters())
+        actions = actions.to(device=param.device, dtype=param.dtype)
         noise = torch.randn_like(actions)
         t = self.sample_time(actions.shape[0], actions.device, actions.dtype)
         t = t[:, None, None]
