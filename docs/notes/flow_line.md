@@ -144,13 +144,25 @@ bash scripts/launch/eval_libero.sh <SFT ckpt | PPO ckpt 目录> flow spatial
    ```bash
    bash scripts/launch/platform_flow_sft.sh                  # 参数用环境变量覆盖
    ```
+   平台首次启动（2026-11-13 13:46）在第一个 `dist.barrier()` 挂了：
+   `NCCL error ... Cuda failure 802 'system not yet initialized'`（环境 A 的 NCCL 2.19.3 在
+   H200 容器里默认开 NVLS/CUMEM）。脚本现在默认 `NCCL_NVLS_ENABLE=0 NCCL_CUMEM_ENABLE=0`；
+   若仍 802，再加 `NCCL_P2P_DISABLE=1 NCCL_IB_DISABLE=1` 启动。
    本机只有 4-7 可用（0-1 是别人的 vLLM，4-7 是 keeper），本机跑用：
    ```bash
    CUDA_VISIBLE_DEVICES=4,5,6,7 GLOBAL_BATCH=32 MAX_STEPS=30000 SAVE_FREQ=2000 \
      RUN_NAME=flow-libero4-$(date +%Y%m%d-%H%M%S) bash scripts/launch/sft_libero4.sh flow
    ```
-2. **SFT checkpoint 评测**：`bash scripts/launch/eval_libero.sh <ckpt> flow spatial`，挑一个
-   成功率 50–60% 的当 RL 起点（和 DDVLA 线一样，起点要弱）。
+2. **SFT checkpoint 评测**（只评 Spatial；RL 起点只关心 Spatial，四 suite 留到训练后看遗忘）：
+   15 个 checkpoint（每 2000 步）全评也只要 ~45 分钟（8 卡、96 env、每点 500 局约 3 分钟）。
+   平台循环评测入口：
+   ```bash
+   bash scripts/launch/platform_eval_flow_sft.sh runs/sft/<run>            # 默认 spatial
+   bash scripts/launch/platform_eval_flow_sft.sh runs/sft/<run> spatial object goal 10
+   ```
+   单点评测：`bash scripts/launch/eval_libero.sh <ckpt> flow spatial`。挑一个成功率 50–60% 的当
+   RL 起点（和 DDVLA 线一样，起点要弱）；如果 30k 步仍 <20–30%，说明冻结 VLM 的特征不够，
+   再解冻主干做 SFT（`BACKBONE_LR=1e-5 GRADIENT_CHECKPOINTING=1`）。
 3. **RL 2 步冒烟**：第 0 次更新 ratio 必须精确为 1；测显存 / 各阶段耗时，并扫 lr
    （1e-7 / 1e-6 / 1e-5）看一次更新后 |ratio−1|。**第一个真风险点**：ReinFlow 一个决策的
    log-prob ≈ +50，ratio 对参数变化极敏感；必要时调 `logprob_scale`（配置里，默认 1.0）。

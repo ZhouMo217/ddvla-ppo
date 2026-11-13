@@ -20,6 +20,14 @@ export MIN_LR=${MIN_LR:-1e-6}
 export WANDB_PROJECT=${WANDB_PROJECT:-ddvla-ppo-sft}
 export RUN_NAME=${RUN_NAME:-flow-libero4-$(date +%Y%m%d-%H%M%S)}
 
+# 环境 A 的 torch 2.2 带 NCCL 2.19：在 H200 容器里默认开 NVLS/CUMEM 时，第一次集合通信会报
+# "Cuda failure 802 'system not yet initialized'"（2026-11-13 平台任务的实际报错）。关掉即可；
+# 这个任务只 all-reduce 动作头（180M）的梯度，关掉 NVLS 对速度没有实际影响。
+# 如果仍然 802，再用 NCCL_P2P_DISABLE=1 NCCL_IB_DISABLE=1 启动一次（单机 pod 没有 IB）。
+export NCCL_NVLS_ENABLE=${NCCL_NVLS_ENABLE:-0}
+export NCCL_CUMEM_ENABLE=${NCCL_CUMEM_ENABLE:-0}
+export NCCL_DEBUG=${NCCL_DEBUG:-WARN}
+
 mkdir -p logs
 LOG=logs/$RUN_NAME.launcher.log
 echo "run=$RUN_NAME gpus=$CUDA_VISIBLE_DEVICES global_batch=$GLOBAL_BATCH max_steps=$MAX_STEPS"
