@@ -19,6 +19,10 @@ export LR_SCHEDULE=${LR_SCHEDULE:-cosine}
 export MIN_LR=${MIN_LR:-1e-6}
 export WANDB_PROJECT=${WANDB_PROJECT:-ddvla-ppo-sft}
 export RUN_NAME=${RUN_NAME:-flow-libero4-$(date +%Y%m%d-%H%M%S)}
+# 训练结束后自动评测（默认开）：只评 Spatial 的这 5 个点；EVAL_AFTER=0 关闭。
+export EVAL_AFTER=${EVAL_AFTER:-1}
+export EVAL_STEPS=${EVAL_STEPS:-"2000 4000 8000 16000 30000"}
+export EVAL_SUITES=${EVAL_SUITES:-spatial}
 
 # 环境 A 的 torch 2.2 带 NCCL 2.19：在 H200 容器里默认开 NVLS/CUMEM 时，第一次集合通信会报
 # "Cuda failure 802 'system not yet initialized'"（2026-11-13 平台任务的实际报错）。关掉即可；
@@ -33,4 +37,13 @@ LOG=logs/$RUN_NAME.launcher.log
 echo "run=$RUN_NAME gpus=$CUDA_VISIBLE_DEVICES global_batch=$GLOBAL_BATCH max_steps=$MAX_STEPS"
 echo "launcher log: $LOG; train log: runs/sft/$RUN_NAME/train.log"
 
-bash scripts/launch/sft_libero4.sh flow "$@" 2>&1 | tee -a "$LOG"
+if ! bash scripts/launch/sft_libero4.sh flow "$@" 2>&1 | tee -a "$LOG"; then
+    echo "SFT failed; skipping evaluation" >&2
+    exit 1
+fi
+
+if [ "$EVAL_AFTER" = 1 ]; then
+    echo "=== training done; evaluating steps: $EVAL_STEPS (suites: $EVAL_SUITES)"
+    STEPS="$EVAL_STEPS" bash scripts/launch/platform_eval_flow_sft.sh \
+        "runs/sft/$RUN_NAME" $EVAL_SUITES 2>&1 | tee -a logs/$RUN_NAME.eval.log
+fi

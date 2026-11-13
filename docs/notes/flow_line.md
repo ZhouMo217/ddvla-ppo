@@ -144,6 +144,10 @@ bash scripts/launch/eval_libero.sh <SFT ckpt | PPO ckpt 目录> flow spatial
    ```bash
    bash scripts/launch/platform_flow_sft.sh                  # 参数用环境变量覆盖
    ```
+   训练结束后**自动接评测**（默认 `EVAL_AFTER=1`）：只评 Spatial 的
+   `EVAL_STEPS="2000 4000 8000 16000 30000"` 五个点（每点 500 局，约 3 分钟），
+   汇总在 `logs/<run>-eval-<时间>.summary`；`EVAL_AFTER=0` 可关闭，
+   `EVAL_STEPS=` 留空则评全部 checkpoint，`EVAL_SUITES` 可换 suite。
    平台首次启动（2026-11-13 13:46）在第一个 `dist.barrier()` 挂了：
    `NCCL error ... Cuda failure 802 'system not yet initialized'`（环境 A 的 NCCL 2.19.3 在
    H200 容器里默认开 NVLS/CUMEM）。脚本现在默认 `NCCL_NVLS_ENABLE=0 NCCL_CUMEM_ENABLE=0`；
