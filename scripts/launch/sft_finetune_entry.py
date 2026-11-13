@@ -162,6 +162,17 @@ def main() -> None:
         if not use_lora:
             ft.save_training_checkpoint = flow_sft.save_checkpoint_full
 
+        # With the VLM frozen only the 180M head trains, so keep its masters and Adam states in
+        # fp32 (docs/notes/flow_line.md §8) instead of init_module's bf16 default.
+        original_init_module = ft.init_module
+
+        def init_module_fp32_head(module_class, module_name, *args, **kwargs):
+            if module_name == "action_head":
+                kwargs["to_bf16"] = False
+            return original_init_module(module_class, module_name, *args, **kwargs)
+
+        ft.init_module = init_module_fp32_head
+
         if os.environ.get("GRADIENT_CHECKPOINTING", "1") == "1":
             original_wrap_ddp = ft.wrap_ddp
 

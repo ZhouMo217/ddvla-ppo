@@ -184,5 +184,5 @@ def test_mixed_precision_inputs_are_cast_to_the_head_dtype():
     vl_embs, state, actions = inputs()
     mask = torch.ones(vl_embs.shape[:2], dtype=torch.bool)
     loss, _ = head.flow_loss(vl_embs.to(torch.bfloat16), actions, state, mask)
-    assert loss.dtype == torch.bfloat16 and torch.isfinite(loss)
+    assert loss.dtype == torch.float32 and torch.isfinite(loss)  # loss arithmetic stays fp32
     assert head.encode_state(state).dtype == torch.bfloat16

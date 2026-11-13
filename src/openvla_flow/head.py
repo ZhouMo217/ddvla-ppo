@@ -236,7 +236,11 @@ class FlowActionHead(nn.Module):
         buckets = (t[:, 0, 0] * self.num_timestep_buckets).long()
         hidden = self._dit_action_hidden(vl_embs, x_t, buckets, state_features, encoder_attention_mask)
         predicted_velocity = self.action_decoder(hidden)
-        loss = nn.functional.mse_loss(predicted_velocity, target_velocity, reduction="mean")
+        # Loss arithmetic in fp32 (the reference keeps the PPO-side numerics in fp32); the head's
+        # forward may still run in bf16 under autocast.
+        loss = nn.functional.mse_loss(
+            predicted_velocity.float(), target_velocity.float(), reduction="mean"
+        )
         return loss, loss.detach()
 
 

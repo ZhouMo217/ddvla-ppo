@@ -25,8 +25,9 @@
 #   flow branch only:
 #   USE_LORA=False        False (default): full-parameter training; True: LoRA as in the other branches
 #   HEAD_LR=1e-4          action head rate; LR defaults to it (the cosine schedule is relative to it)
-#   BACKBONE_LR=1e-5      0 freezes the backbone and runs its forward under no_grad (head-only smoke)
-#   GRADIENT_CHECKPOINTING=1  full-parameter only; needed to fit 7B + Adam states in 141 GB
+#   BACKBONE_LR=0         0 (default): VLM frozen, head-only training (openpi's train_expert_only);
+#                         >0 unfreezes the VLM and trains it together with the head
+#   GRADIENT_CHECKPOINTING=0  only needed when the VLM is unfrozen (BACKBONE_LR>0)
 #   FLOW_ACTION_HORIZON=8 FLOW_STATE_DIM=8 FLOW_DENOISE_STEPS=4  action head shape
 #
 #   flow output: <run>/<run>--<step>_chkpt/ (full model + proprio_projector--*.pt + action_head--*.pt),
@@ -64,8 +65,9 @@ if [ "$BRANCH" = flow ]; then
     LR_SCHEDULE=${LR_SCHEDULE:-cosine}
     MIN_LR=${MIN_LR:-1e-6}
     HEAD_LR=${HEAD_LR:-$LR}
-    BACKBONE_LR=${BACKBONE_LR:-1e-5}
-    GRADIENT_CHECKPOINTING=${GRADIENT_CHECKPOINTING:-1}
+    # openpi reference: train_expert_only -> the VLM stays frozen, only the flow head trains.
+    BACKBONE_LR=${BACKBONE_LR:-0}
+    GRADIENT_CHECKPOINTING=${GRADIENT_CHECKPOINTING:-0}
     export HEAD_LR BACKBONE_LR GRADIENT_CHECKPOINTING
     export FLOW_ACTION_HORIZON=${FLOW_ACTION_HORIZON:-8}
     export FLOW_STATE_DIM=${FLOW_STATE_DIM:-8}

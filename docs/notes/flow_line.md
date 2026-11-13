@@ -136,12 +136,13 @@ bash scripts/launch/eval_libero.sh <SFT ckpt | PPO ckpt 目录> flow spatial
   rollout **完全相等**（max diff 0.0000，bf16）。
 
 **没做（下次从这里接）**
-1. **全参数 SFT**：先测显存（grad ckpt 是否够），再定卡数与 `GLOBAL_BATCH`（32 = 每卡 8）。
-   跑 10k 步先看 loss 曲线，不够再续到 30k。head-only 是 3.8 it/s；全参数有主干反向 + grad ckpt，
-   按 1.5-2.5 s/步估 10k 步约 4-7 小时。
+1. **SFT（head-only，VLM 冻结）**：用户 2026-11-13 决定与 openpi 的 `train_expert_only` 一致，
+   SFT 也冻结 VLM，只训 flow 头（`sft_libero4.sh flow` 现在默认 `BACKBONE_LR=0`、
+   `GRADIENT_CHECKPOINTING=0`，动作头以 fp32 master 构建）。冒烟实测 3.8 it/s，30k 步约 2.2 小时；
+   每 1000 步存 ~15 GB，建议 `SAVE_FREQ=2000`（15 个 checkpoint ≈ 225 GB）。
    ```bash
-   CUDA_VISIBLE_DEVICES=4,5,6,7 GLOBAL_BATCH=32 MAX_STEPS=10000 SAVE_FREQ=1000 \
-     HEAD_LR=1e-4 BACKBONE_LR=1e-5 LR_SCHEDULE=cosine MIN_LR=1e-6 \
+   CUDA_VISIBLE_DEVICES=4,5,6,7 GLOBAL_BATCH=32 MAX_STEPS=30000 SAVE_FREQ=2000 \
+     HEAD_LR=1e-4 LR_SCHEDULE=cosine MIN_LR=1e-6 \
      RUN_NAME=flow-libero4-$(date +%Y%m%d-%H%M%S) bash scripts/launch/sft_libero4.sh flow
    ```
 2. **SFT checkpoint 评测**：`bash scripts/launch/eval_libero.sh <ckpt> flow spatial`，挑一个
@@ -172,7 +173,7 @@ RL 线严格照 RLinf 的 `libero_spatial_ppo_openpi.yaml` / `openpi/tasks/rl.py
 |---|---|---|
 | actor / rollout 权重 | rollout 副本 BF16；actor 主权重 FP32 | `rollout.model.precision: bf16`；`actor.model.precision: fp32` + `fsdp_config.mixed_precision.*: bf16` |
 | 训练前向 / 反向 | BF16（mixed precision） | FSDP mixed precision param/reduce/buffer bf16 |
-| 优化器 master weights / Adam state | FP32 | actor 参数存 fp32（FSDP 分片），AdamW 状态随之 fp32 |
+| 优化器 master weights / Adam state | FP32 | actor 参数存 fp32（FSDP 分片），AdamW 状态随之 fp32；SFT 的动作头也以 fp32 构建（`init_module(..., to_bf16=False)` 的 patch），冻结的 VLA 保持 bf16 |
 | log-prob / ratio / advantage / PPO loss | FP32 | `openvla_flow.policy` 里 chains、Euler 均值、噪声 std、高斯 log-prob、value 全部转 fp32 再交给 RLinf；RLinf 的 GAE/ratio/loss 在 fp32 上算 |
 | 冻结 | **VLM 冻结**（vision backbone + language model + proprio projector），只训 flow 头（expert）+ ReinFlow 噪声网 + value head | `train_expert_only: True` → `OpenVLAFlowForRLActionPrediction.freeze_vlm()`（权重加载后执行） |
 | 去噪步数 | **4** | `denoise_steps: 4`（头部 `num_inference_timesteps`） |
@@ -180,6 +181,6 @@ RL 线严格照 RLinf 的 `libero_spatial_ppo_openpi.yaml` / `openpi/tasks/rl.py
 | log-prob 聚合 | `joint_logprob: True`：每个去噪步都注入噪声，一个决策的 log-prob 取「初始噪声项 + 各步项」的**均值**（openpi 的实现），再由 RLinf 的 `chunk_level` 对 8×7 求和 | `joint_logprob: True` |
 | LoRA / grad ckpt | 都关 | `is_lora: False`、`fsdp_config.gradient_checkpointing: False`（`use_orig_params: True` 是冻结/可训混排的必要条件） |
 
-已知偏差：环境 A 的 SFT 训练器仍是 **bf16 权重 + bf16 Adam 状态**（OpenVLA/OFT 的配方，DDP 全参数下
-fp32 master 放不进 141 GB）。SFT 冻结主干时（`BACKBONE_LR=0`）只有头和投影器可训，如需严格 fp32
-master，可让 `init_module` 以 fp32 构建动作头（改动很小，尚未实现）。
+**SFT 也冻结 VLM**（2026-11-13 用户决定，与 `train_expert_only` 一致）：`sft_libero4.sh flow` 默认
+`BACKBONE_LR=0`，主干前向在 `no_grad` 下跑，只有动作头（fp32 master）训练；`--use_lora False`、不存
+LoRA 适配器。损失（flow matching MSE）在 fp32 里算，网络前向仍是 bf16 autocast。
