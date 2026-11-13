@@ -53,19 +53,39 @@ def peek_arg(name: str, default: str) -> str:
 
 
 class SwanLabAsWandb:
-    """The subset of the wandb API that finetune.py uses: init(entity, project, name) and log(dict, step)."""
+    """The subset of the wandb API that finetune.py uses: init(entity, project, name) and log(dict, step).
+
+    Logging is best-effort: the cloud call happens on every torchrun rank and has already killed two
+    smoke runs (a FileExistsError on ~/.swanlab at import, and a 422 from the project API). Neither
+    says anything about the training, so a failure prints once and training continues unlogged.
+    """
 
     def __init__(self, config: dict):
-        import swanlab
-
+        try:
+            import swanlab
+        except Exception as exc:  # noqa: BLE001 - logging must not stop training
+            print(f"[finetune_entry] swanlab import failed ({exc!r}); continuing without logging", flush=True)
+            swanlab = None
         self._swanlab = swanlab
         self._config = config
 
     def init(self, entity=None, project=None, name=None, **_):
-        self._swanlab.init(project=project, experiment_name=name, config=self._config)
+        if self._swanlab is None:
+            return
+        try:
+            self._swanlab.init(project=project, experiment_name=name, config=self._config)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[finetune_entry] swanlab.init failed ({exc!r}); continuing without logging", flush=True)
+            self._swanlab = None
 
     def log(self, data, step=None, **_):
-        self._swanlab.log(data, step=step)
+        if self._swanlab is None:
+            return
+        try:
+            self._swanlab.log(data, step=step)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[finetune_entry] swanlab.log failed ({exc!r}); logging disabled", flush=True)
+            self._swanlab = None
 
 
 def cosine_lr_factor(base_lr: float, warmup: int, max_steps: int, min_lr: float):

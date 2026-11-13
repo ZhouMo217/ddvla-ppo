@@ -103,6 +103,9 @@ fi
 source $ROOT/scripts/net_env.sh
 source $DDVLA/.venv/bin/activate
 export PYTHONPATH=$ROOT/src:$PYTHONPATH
+# swanlab 0.6.1 creates ~/.swanlab at import time with a bare os.mkdir; every torchrun rank imports it,
+# so a fresh container loses the race with FileExistsError. Create it once before the ranks start.
+mkdir -p "$HOME/.swanlab"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 # 16 per GPU on 4 H200 peaks near 130 of 141 GB (nvidia-smi, 2026-11-02 smoke); reduce fragmentation.
 export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
