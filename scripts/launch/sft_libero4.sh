@@ -20,6 +20,7 @@
 #   LR_SCHEDULE=step      step: official MultiStepLR, x0.1 at DECAY_STEP (default 2/3 of MAX_STEPS)
 #                         cosine: linear warmup COSINE_WARMUP (default 5% of MAX_STEPS) then cosine to MIN_LR (5e-6)
 #   RUN_NAME              default: <branch>-libero4-<date>
+#   WANDB_PROJECT=ddvla-ppo-sft  SwanLab project; smokes go to ddvla-ppo-debug
 #   BASE_MODEL=~/openvla-7b  base weights copied into the run's base_model (all branches)
 #   flow branch only:
 #   USE_LORA=False        False (default): full-parameter training; True: LoRA as in the other branches
@@ -167,7 +168,7 @@ torchrun --standalone --nnodes 1 --nproc-per-node $NGPU $ROOT/scripts/launch/sft
     --image_aug False \
     --use_lora $USE_LORA \
     --lora_rank ${LORA_RANK:-32} \
-    --wandb_project ddvla-ppo-sft \
+    --wandb_project ${WANDB_PROJECT:-ddvla-ppo-sft} \
     --run_id_override $RUN_NAME \
     "$@" 2>&1 | tee -a $RUN_DIR/train.log
 exit ${PIPESTATUS[0]}
