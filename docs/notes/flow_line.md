@@ -140,9 +140,13 @@ bash scripts/launch/eval_libero.sh <SFT ckpt | PPO ckpt 目录> flow spatial
    SFT 也冻结 VLM，只训 flow 头（`sft_libero4.sh flow` 现在默认 `BACKBONE_LR=0`、
    `GRADIENT_CHECKPOINTING=0`，动作头以 fp32 master 构建）。冒烟实测 3.8 it/s，30k 步约 2.2 小时；
    每 1000 步存 ~15 GB，建议 `SAVE_FREQ=2000`（15 个 checkpoint ≈ 225 GB）。
+   云平台用 `scripts/launch/platform_flow_sft.sh`（8 卡 × 每卡 batch 8 = 64，30k 步，约 2.2 h）：
+   ```bash
+   bash scripts/launch/platform_flow_sft.sh                  # 参数用环境变量覆盖
+   ```
+   本机只有 4-7 可用（0-1 是别人的 vLLM，4-7 是 keeper），本机跑用：
    ```bash
    CUDA_VISIBLE_DEVICES=4,5,6,7 GLOBAL_BATCH=32 MAX_STEPS=30000 SAVE_FREQ=2000 \
-     HEAD_LR=1e-4 LR_SCHEDULE=cosine MIN_LR=1e-6 \
      RUN_NAME=flow-libero4-$(date +%Y%m%d-%H%M%S) bash scripts/launch/sft_libero4.sh flow
    ```
 2. **SFT checkpoint 评测**：`bash scripts/launch/eval_libero.sh <ckpt> flow spatial`，挑一个
