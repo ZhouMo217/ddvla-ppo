@@ -1,6 +1,7 @@
-# 上游仓库（各自独立 git；固定 revision 见 README「上游版本」）
-/RLinf/
-/third_party/
+# 上游仓库以 git submodule 钉住 revision（见 .gitmodules）；它们的 venv 不随仓库走
+/RLinf/.venv/
+/RLinf/.venv-openvla/
+/third_party/*/.venv/
 
 # 权重、数据、日志与运行输出（大文件或机器产物）
 /models/

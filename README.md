@@ -45,18 +45,25 @@ ddvla-ppo/
 └── docs/                 # 方案、路线图、解码笔记、PPO 讲解、经验报告、flow 线设计
 ```
 
-**不在本仓库**（见 `.gitignore`）：上游 `RLinf/`、`third_party/{DiscreteDiffusionVLA,starVLA,LIBERO}`、权重 `models/`、RLDS 数据 `data/`、`runs/`（每个 checkpoint 约 113 GB）、论文 PDF。
+上游的四个仓库以 **git submodule** 钉住 revision（见 `.gitmodules`），克隆时一起拉下来：
+
+```bash
+git clone --recurse-submodules git@github.com:<you>/ddvla-ppo.git
+# 已经克隆过：git submodule update --init --recursive
+```
+
+**不在本仓库**（见 `.gitignore`）：权重 `models/`、RLDS 数据 `data/`、`runs/`（每个 checkpoint 约 113 GB）、各上游仓库的 `.venv`、论文 PDF。
 
 ## 上游版本
 
 | 仓库 | revision | 用途 |
 |---|---|---|
-| RLinf | `c50c60b4` | 训练框架（环境 B） |
-| DiscreteDiffusionVLA | `d2efbc4` | DDVLA 官方实现 / SFT 训练器（环境 A） |
-| starVLA | `61ea142` | GR00T flow 头来源（MIT，只读了 `model/modules/action_model/`） |
-| LIBERO | `8f1084e` | 仿真环境 |
+| [RLinf](https://github.com/RLinf/RLinf) | `c50c60b4` | 训练框架（环境 B） |
+| [DiscreteDiffusionVLA](https://github.com/Liang-ZX/DiscreteDiffusionVLA) | `d2efbc4` | DDVLA 官方实现 / SFT 训练器（环境 A） |
+| [starVLA](https://github.com/starVLA/starVLA) | `61ea142` | GR00T flow 头来源（MIT，只读了 `model/modules/action_model/`） |
+| [LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO) | `8f1084e` | 仿真环境 |
 
-安装：`bash scripts/setup/install_envB_rlinf.sh` 会 clone/安装 RLinf；DDVLA 与 starVLA 直接 `git clone` 到 `third_party/` 并切到上表 revision。
+安装：`bash scripts/setup/install_envB_rlinf.sh` 在 `RLinf/` 里建环境 B；DDVLA 与 LIBERO 由 `scripts/setup/install_envA_ddvla_ref.sh` 建环境 A。
 
 ## 环境
 
